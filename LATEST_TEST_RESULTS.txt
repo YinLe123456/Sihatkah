@@ -1,0 +1,12 @@
+PASS frontend and node TypeScript checks
+PASS profile-dependent energy calculation
+PASS obsolete generated target does not override onboarding calculation
+PASS changed profile recalculates energy
+PASS professional override preserved
+PASS disabled target preserved
+PASS incomplete or ineligible profile has no energy estimate
+PASS static check: known demo record providers removed
+PASS static check: voice UI wired to microphone and transcription service
+
+Production build: blocked by missing platform-native Rolldown binding in Windows-origin dependency directory.
+Live API/database/browser testing: not performed.

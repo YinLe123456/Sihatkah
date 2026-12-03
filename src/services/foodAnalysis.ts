@@ -1,0 +1,234 @@
+import { supabase } from '../lib/supabase'
+
+export interface Nutrition {
+  kcal: number | null
+  carbs: number | null
+  sugar: number | null
+  protein: number | null
+  fat: number | null
+  fibre: number | null
+  sodium: number | null // mg
+  satfat: number | null // g — from USDA reference data
+  freeSugar?: number | null // g — distinct from total sugar; null when unknown
+}
+
+export interface FoodIngredient {
+  name: string
+  portion_description: string
+  estimated_grams: number | null
+  confidence: 'high' | 'medium' | 'low'
+}
+
+export type FoodCategory = 'meal' | 'beverage' | 'packaged_snack' | 'fruit' | 'unknown'
+export type Provenance = 'manufacturer' | 'database' | 'user' | 'estimated'
+
+export interface FoodAnalysis {
+  foodName: string
+  foodCategory?: FoodCategory
+  brand?: string | null
+  /** How the reference nutrition is expressed. */
+  servingBasis?: '100g' | 'serving'
+  /** Manufacturer serving size in g/ml when declared. */
+  servingGrams?: number | null
+  /** Per-serving values for packaged products (manufacturer-declared). */
+  perServing?: Nutrition
+  /** Where the nutrition values came from. */
+  provenance?: Provenance
+  /** Alternative dish names from recognition (Malay/Chinese/English). */
+  alternativeNames?: string[]
+  /** Recognition uncertainty reported by the vision model. */
+  recognitionUncertainty?: 'low' | 'medium' | 'high'
+  servingLabel: string
+  cookingMethod: string
+  ingredients: FoodIngredient[]
+  /** Clarification questions to show the user (empty after refinement). */
+  questions: string[]
+  nutritionPerServing: Nutrition
+  /** USDA reference descriptions actually matched. */
+  sources: string[]
+  matchedIngredients: number
+  totalIngredients: number
+  /** Ingredient names the lookup could not match (manual search suggested). */
+  unmatchedIngredients?: string[]
+  apiErrors?: string[]
+  /** Per-ingredient notes explaining excluded/unmatched components. */
+  partialNotes?: string[]
+  /** True when only some components matched — display "Partial Estimate". */
+  partial?: boolean
+  /** Fraction (0..1) of components contributing data. */
+  coverage?: number
+  /** Per-item matched-reference breakdown (reference, weight, kcal). */
+  itemBreakdown?: Array<{
+    name: string
+    weightUsedG: number | null
+    source: string | null
+    kcalContribution: number | null
+    per100g: Nutrition | null
+  }>
+  /** Composite confidence (match quality × portion certainty × completeness). */
+  confidence?: { level: 'low' | 'medium' | 'high'; score: number; factors: string }
+  uncertainty: 'high' | 'medium' | 'low'
+  disclaimer: string
+  model: string
+}
+
+export const portionOptions = [
+  { id: 'half', label: '½ serving', multiplier: 0.5 },
+  { id: 'one', label: '1 serving', multiplier: 1 },
+  { id: 'one-half', label: '1½ servings', multiplier: 1.5 },
+  { id: 'custom', label: 'Custom', multiplier: 1 },
+] as const
+
+export type PortionId = (typeof portionOptions)[number]['id']
+
+/** Analyze failures so the UI can distinguish retryable vs. fatal errors. */
+export class FoodAnalysisError extends Error {
+  retryable: boolean
+  constructor(message: string, retryable: boolean) {
+    super(message)
+    this.retryable = retryable
+  }
+}
+
+const MAX_ATTEMPTS = 1 // avoid duplicate paid requests; users may retry explicitly
+
+/**
+ * Real analysis via the authenticated analyse-food Edge Function.
+ * - `answers`: clarification answers → refines the estimate (no second
+ *   vision call costs extra on the server unless the server decides so).
+ * - `editedIngredients` + skipVision: re-compute nutrition from user-corrected
+ *   ingredients entirely server-side, skipping ILMU Vision.
+ */
+export async function analyseMeal(options: {
+  imageDataUrl: string
+  consent: boolean
+  answers?: Record<string, string> | null
+  editedIngredients?: FoodIngredient[] | null
+  /** Manual USDA references picked by the user for unmatched ingredients. */
+  pickedRefs?: Record<string, { description: string; dataType: string; per100g: Nutrition }> | null
+  foodName?: string | null
+  skipVision?: boolean
+}): Promise<FoodAnalysis> {
+  const { data: sessionData } = await supabase.auth.getSession()
+  const token = sessionData.session?.access_token
+  if (!token) throw new FoodAnalysisError('Please sign in again before scanning a meal.', false)
+
+  let lastError: FoodAnalysisError | null = null
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    const { data, error } = await supabase.functions.invoke('analyse-food', {
+      body: {
+        image: options.imageDataUrl,
+        consent: options.consent,
+        answers: options.answers ?? null,
+        ingredients: options.editedIngredients ?? null,
+        foodName: options.foodName ?? null,
+        skipVision: options.skipVision ?? false,
+        pickedRefs: options.pickedRefs ?? null,
+      },
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    if (!error) {
+      const result = data as FoodAnalysis
+      if (result && Array.isArray(result.ingredients)) return result
+      lastError = new FoodAnalysisError(
+        'Could not interpret the photo. Try a clearer shot or enter the meal manually.',
+        false,
+      )
+      break
+    }
+    const ctx = (error as unknown as { context?: Response }).context
+    const detail = ctx && typeof ctx.json === 'function' ? await ctx.clone().json().catch(()=>null) : null
+    const serverMsg = typeof detail?.error === 'string' ? detail.error : ''
+    // 429 (rate limit / vision busy) is retryable once; anything else is not.
+    const retryable = ctx?.status === 429 || serverMsg.includes('busy') || serverMsg.includes('Too many')
+    lastError = new FoodAnalysisError(
+      serverMsg ||
+        (retryable
+          ? 'Analysis is busy. Please retry later.'
+          : 'Analysis failed. Please try again later or enter the meal manually.'),
+      retryable,
+    )
+    if (!retryable || attempt === MAX_ATTEMPTS) break
+    await new Promise((r) => setTimeout(r, 1500))
+  }
+  throw lastError ?? new FoodAnalysisError('Analysis failed.', false)
+}
+
+/**
+ * Portion changes are scaled LOCALLY — no extra AI/USDA calls. Null nutrients
+ * stay null (missing data is never treated as zero).
+ */
+export function scaleNutrition(nutrition: Nutrition, multiplier: number): Nutrition {
+  const scale = (v: number | null) => (v === null ? null : Math.round(v * multiplier * 10) / 10)
+  return {
+    kcal: nutrition.kcal === null ? null : Math.round(nutrition.kcal * multiplier),
+    carbs: scale(nutrition.carbs),
+    sugar: scale(nutrition.sugar),
+    protein: scale(nutrition.protein),
+    fat: scale(nutrition.fat),
+    fibre: scale(nutrition.fibre),
+    sodium: scale(nutrition.sodium),
+    satfat: scale(nutrition.satfat),
+  }
+}
+
+export function nutritionSummary(nutrition: Nutrition, multiplier: number): string {
+  const scaled = scaleNutrition(nutrition, multiplier)
+  return scaled.kcal === null
+    ? 'Energy estimate unavailable'
+    : `${scaled.kcal} kcal estimated (reference database lookup)`
+}
+
+export interface FoodSearchHit {
+  description: string
+  dataType: string
+  per100g: Nutrition
+}
+
+/**
+ * Manual ingredient search against USDA reference data — used when automatic
+ * matching fails so the user can pick the closest food themselves. Runs on
+ * the same Edge Function (lookup-only; no ILMU Vision call, no credits).
+ */
+export async function searchReferenceFoods(query: string): Promise<FoodSearchHit[]> {
+  const { data: sessionData } = await supabase.auth.getSession()
+  const token = sessionData.session?.access_token
+  if (!token) throw new FoodAnalysisError('Please sign in first.', false)
+  const { data, error } = await supabase.functions.invoke('analyse-food', {
+    body: { mode: 'search', query, consent: false },
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (error) {
+    const ctx = (error as unknown as { context?: { error?: string } }).context
+    throw new FoodAnalysisError(ctx?.error ?? 'Search failed. Please try again.', false)
+  }
+  return (data?.results ?? []) as FoodSearchHit[]
+}
+
+export interface BarcodeResult {
+  found: boolean
+  name?: string
+  brand?: string | null
+  servingBasis?: '100g' | 'serving'
+  servingG?: number | null
+  per100?: Nutrition
+  perServing?: Nutrition
+  provenance?: Provenance
+  source?: string
+}
+
+/** Look up a packaged product by barcode (Open Food Facts, no AI credits). */
+export async function lookupBarcode(barcode: string): Promise<BarcodeResult> {
+  const { data: sessionData } = await supabase.auth.getSession()
+  const token = sessionData.session?.access_token
+  if (!token) throw new FoodAnalysisError('Please sign in first.', false)
+  const { data, error } = await supabase.functions.invoke('analyse-food', {
+    body: { mode: 'barcode', barcode, consent: false },
+    headers: { Authorization: 'Bearer ' + token },
+  })
+  if (error) {
+    const ctx = (error as unknown as { context?: { error?: string } }).context
+    throw new FoodAnalysisError(ctx?.error ?? 'Barcode lookup failed.', false)
+  }
+  return data as BarcodeResult
+}

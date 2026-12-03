@@ -1,0 +1,115 @@
+@import "tailwindcss";
+
+@theme {
+  /* Sihatkah — Soft Peach & Ocean Blue design system */
+  --font-sans: "Nunito Sans", ui-sans-serif, system-ui, sans-serif;
+
+  --color-ocean-50: #E3EFF8;
+  --color-ocean-100: #cfe2ef;
+  --color-ocean-500: #4a7ba6;
+  --color-ocean-600: #35658F;
+  --color-ocean-700: #2b5375;
+  --color-ocean-900: #26384A;
+
+  --color-peach-50: #FBE5D9;
+  --color-peach-100: #F7D5C2;
+  --color-peach-500: #F2C5AC;
+  --color-peach-600: #e2ac8c;
+
+  --color-cream: #FFF9F4;
+  --color-ink: #26384A;
+  --color-ink-soft: #64748B;
+  --color-hairline: #E5E7EB;
+
+  --radius-card: 20px;
+  --shadow-card: 0 2px 12px rgba(38, 56, 74, 0.08);
+  --shadow-float: 0 -2px 16px rgba(38, 56, 74, 0.08);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  background: #E5E7EB;
+  color: var(--color-ink);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* Native-app frame: centre a mobile viewport on larger screens */
+.app-shell {
+  width: 100%;
+  max-width: 480px;
+  min-height: 100dvh;
+  margin: 0 auto;
+  overflow-x: clip;
+  background: var(--color-cream);
+  box-shadow: 0 0 40px rgba(38, 56, 74, 0.12);
+}
+
+html,
+body {
+  overflow-x: clip;
+}
+
+/* Hide scrollbars while keeping scroll/swipe working */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Bottom sheet entrance */
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+.animate-sheet-up {
+  animation: sheet-up 240ms ease-out;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.animate-fade-in {
+  animation: fade-in 180ms ease-out;
+}
+
+/* Respect reduced-motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Hide the Netlify-injected "Powered by" HUD on the free plan */
+script[src*='/.netlify/scripts/hud'] { display: none !important; }
+body:has(script[src*='/.netlify/scripts/hud']) iframe[src*='netlify'],
+body:has(script[src*='/.netlify/scripts/hud']) [data-netlify-site-id]:not(html):not(body) {
+  display: none !important;
+}
