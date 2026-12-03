@@ -80,7 +80,7 @@ export function RoutineProvider({ children }: { children: ReactNode }) {
       .from('routine_activities')
       .select('*')
       .eq('user_id', userId)
-      .then(({ data }) => {
+      .then(({ data }: { data: any[]; error: { message: string } | null }) => {
         if (cancelled) return
         const rows: RoutineActivity[] = (data ?? []).map((a) => ({
           id: a.id,
@@ -102,7 +102,7 @@ export function RoutineProvider({ children }: { children: ReactNode }) {
       .from('routine_completions')
       .select('*')
       .eq('user_id', userId)
-      .then(({ data }) => {
+      .then(({ data }: { data: any[]; error: { message: string } | null }) => {
         if (cancelled) return
         setCompletions(
           (data ?? []).map((c) => ({

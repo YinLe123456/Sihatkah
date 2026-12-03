@@ -1,4 +1,4 @@
-import { supabase } from '../lib/supabase'
+import { supabase, isDemoMode as isDemo } from '../lib/supabase'
 
 export interface DeviceReading {
   type: 'glucose' | 'systolic' | 'diastolic' | 'pulse' | 'weight' | 'temperature'
@@ -51,6 +51,18 @@ export async function analyseDeviceImage(
   const { data: sessionData } = await supabase.auth.getSession()
   const token = sessionData.session?.access_token
   if (!token) throw new Error('Please sign in again before scanning a device.')
+
+  // Frontend-only snapshot: no Edge Functions are deployed. Return a neutral
+  // placeholder so the scan UI flow stays demonstrable; manual entry remains
+  // the way to input real readings.
+  if (isDemo()) {
+    return {
+      readings: [],
+      display_text: 'Device analysis is not available in this demo. Please enter the reading manually.',
+      readable: false,
+      model: 'demo',
+    }
+  }
 
   const { data, error } = await supabase.functions.invoke('analyse-device', {
     body: { image: imageDataUrl, device, consent: true },

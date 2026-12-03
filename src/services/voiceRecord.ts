@@ -1,4 +1,4 @@
-import { supabase } from '../lib/supabase'
+import { supabase, isDemoMode as isDemo } from '../lib/supabase'
 
 export interface VoiceRecord {
   category: 'glucose' | 'bloodPressure' | 'weight' | 'temperature' | 'meal' | 'medication' | 'symptoms' | 'activity' | 'note'
@@ -92,6 +92,16 @@ export async function transcribeRecording(
   const { data: sessionData } = await supabase.auth.getSession()
   const token = sessionData.session?.access_token
   if (!token) throw new Error('Please sign in again to use voice recording.')
+
+  // Frontend-only snapshot: transcription runs server-side in the full app.
+  // Here the recording is accepted but transcription is unavailable, so the
+  // user is steered to Manual Entry.
+  if (isDemo()) {
+    throw new Error(
+      'Voice transcription is not available in this demo. Please use Manual Entry instead.',
+    )
+  }
+
   const { data, error } = await supabase.functions.invoke('transcribe-record', {
     body: { audio: audioDataUrl, mimeType, consent: true },
     headers: { Authorization: `Bearer ${token}` },

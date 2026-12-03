@@ -1,8 +1,0 @@
-[build]
-  publish = "dist"
-[build.environment]
-  NETLIFY_IGNORE_BUILD_SCRIPT = "true"
-[[redirects]]
-  from = "/*"
-  to = "/index.html"
-  status = 200

@@ -1,4 +1,4 @@
-import { supabase } from '../lib/supabase'
+import { supabase, isDemoMode as isDemo } from '../lib/supabase'
 
 export interface Nutrition {
   kcal: number | null
@@ -113,6 +113,16 @@ export async function analyseMeal(options: {
   const token = sessionData.session?.access_token
   if (!token) throw new FoodAnalysisError('Please sign in again before scanning a meal.', false)
 
+  // Frontend-only snapshot: photo analysis runs server-side in the full app.
+  // In the demo the flow stays clickable but asks the user to log the meal
+  // manually instead of producing a fabricated estimate.
+  if (isDemo()) {
+    throw new FoodAnalysisError(
+      'AI meal analysis is not available in this demo. Please use Manual Entry to log this meal.',
+      false,
+    )
+  }
+
   let lastError: FoodAnalysisError | null = null
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     const { data, error } = await supabase.functions.invoke('analyse-food', {
@@ -194,6 +204,7 @@ export async function searchReferenceFoods(query: string): Promise<FoodSearchHit
   const { data: sessionData } = await supabase.auth.getSession()
   const token = sessionData.session?.access_token
   if (!token) throw new FoodAnalysisError('Please sign in first.', false)
+  if (isDemo()) return [] // no reference database in the frontend-only snapshot
   const { data, error } = await supabase.functions.invoke('analyse-food', {
     body: { mode: 'search', query, consent: false },
     headers: { Authorization: `Bearer ${token}` },
@@ -202,7 +213,7 @@ export async function searchReferenceFoods(query: string): Promise<FoodSearchHit
     const ctx = (error as unknown as { context?: { error?: string } }).context
     throw new FoodAnalysisError(ctx?.error ?? 'Search failed. Please try again.', false)
   }
-  return (data?.results ?? []) as FoodSearchHit[]
+  return ((data as { results?: FoodSearchHit[] } | null)?.results ?? []) as FoodSearchHit[]
 }
 
 export interface BarcodeResult {
@@ -222,6 +233,7 @@ export async function lookupBarcode(barcode: string): Promise<BarcodeResult> {
   const { data: sessionData } = await supabase.auth.getSession()
   const token = sessionData.session?.access_token
   if (!token) throw new FoodAnalysisError('Please sign in first.', false)
+  if (isDemo()) return { found: false } // no product database in the demo snapshot
   const { data, error } = await supabase.functions.invoke('analyse-food', {
     body: { mode: 'barcode', barcode, consent: false },
     headers: { Authorization: 'Bearer ' + token },
