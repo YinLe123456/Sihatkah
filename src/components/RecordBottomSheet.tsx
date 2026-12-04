@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   ArrowLeft,
   Camera,
@@ -104,6 +105,7 @@ export default function RecordBottomSheet({
   onSave,
   initialStep,
 }: RecordBottomSheetProps & { initialStep?: SheetStep }) {
+  const navigate = useNavigate()
   const { schedules } = useMedication()
   const { profile: onboardingProfile } = useOnboarding()
   // Professional-set LDL target (mmol/L) — only a doctor/dietitian value.
@@ -608,8 +610,7 @@ export default function RecordBottomSheet({
               type="button"
               onClick={() => {
                 onClose()
-                // Honor the deploy base path (e.g. /Sihatkah/ on GitHub Pages).
-                window.setTimeout(() => window.location.assign(import.meta.env.BASE_URL + 'food-scan'), 50)
+                navigate('/food-scan')
               }}
               className="flex min-h-28 w-full items-center gap-4 rounded-2xl bg-ocean-600 px-5 py-4 text-left text-white transition-colors hover:bg-ocean-700"
             >
