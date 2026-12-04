@@ -5,6 +5,7 @@ import {
   ScanLine,
   Sparkles,
   Utensils,
+  TestTube2,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import {
@@ -23,16 +24,19 @@ import { useOnboarding } from '../state/OnboardingContext'
 import { useRecords } from '../state/RecordsContext'
 import type { DiaryRecord } from '../state/RecordsContext'
 
-type RangeKey = '7d' | '30d' | 'custom'
+type RangeKey = '7d' | '30d' | '3m' | '6m' | '12m' | 'custom'
 type Tab = 'health' | 'nutrition' | 'connections'
 
 const rangeLabels: Record<Exclude<RangeKey, 'custom'>, string> = {
   '7d': 'Last 7 days',
   '30d': 'Last 30 days',
+  '3m': 'Last 3 months',
+  '6m': 'Last 6 months',
+  '12m': 'Last 12 months',
 }
 
 function dateRange(range: RangeKey, customDays: number) {
-  const days = range === '30d' ? 30 : range === 'custom' ? customDays : 7
+  const days = range === '30d' ? 30 : range === '3m' ? 90 : range === '6m' ? 180 : range === '12m' ? 365 : range === 'custom' ? customDays : 7
   const end = new Date()
   const start = new Date()
   start.setDate(start.getDate() - (days - 1))
@@ -133,11 +137,13 @@ export default function InsightsPage() {
   const rangeRecords = records.filter((r) => inRange(r, start, end))
   const glucose = rangeRecords.filter((r) => r.category === 'glucose' && r.value)
   const bp = rangeRecords.filter((r) => r.category === 'bloodPressure' && r.value)
+  const lipids = rangeRecords.filter((r) => r.category === 'cholesterol' && r.lipidPanel)
   const meals = rangeRecords.filter((r) => r.category === 'meal' && r.nutrition)
 
   const refFor = (key: string) => targets.find(t=>t.key===key)?.value ?? null
   const carbsTarget = refFor('carbs')
   const sodiumTarget = refFor('sodium')
+  const satfatTarget = refFor('satfat')
   const kcalTarget = refFor('calories')
 
   const avg = (list: number[]) =>
@@ -166,27 +172,41 @@ export default function InsightsPage() {
   const sodiumValues = meals.map((m) => m.nutrition!.sodium).filter((v): v is number => v != null)
   const sodiumAvg = avg(sodiumValues)
 
-  /* Trend series: build daily buckets across the range */
+  /* Trend series: daily buckets for short ranges, monthly buckets for the
+     3/6/12-month views (lipid panels are infrequent — daily buckets would be
+     mostly empty over a year). */
   function buildSeries(
     list: DiaryRecord[],
     extract: (r: DiaryRecord) => number | null,
   ): { label: string; value: number | null }[] {
+    const monthly = days > 60
     const buckets: Record<string, number[]> = {}
     const now = new Date(`${end}T00:00:00`)
-    for (let i = days - 1; i >= 0; i--) {
-      const d = new Date(now)
-      d.setDate(d.getDate() - i)
-      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-      buckets[iso] = []
+    if (monthly) {
+      for (let i = Math.ceil(days / 30) - 1; i >= 0; i--) {
+        const d = new Date(now)
+        d.setMonth(d.getMonth() - i)
+        buckets[`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`] = []
+      }
+    } else {
+      for (let i = days - 1; i >= 0; i--) {
+        const d = new Date(now)
+        d.setDate(d.getDate() - i)
+        const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+        buckets[iso] = []
+      }
     }
     for (const r of list) {
-      if (buckets[r.date]) {
+      const key = monthly ? r.date.slice(0, 7) : r.date
+      if (buckets[key]) {
         const v = extract(r)
-        if (v !== null) buckets[r.date].push(v)
+        if (v !== null) buckets[key].push(v)
       }
     }
     return Object.entries(buckets).map(([iso, vals]) => ({
-      label: new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }),
+      label: monthly
+        ? new Date(`${iso}-15T00:00:00`).toLocaleDateString('en-GB', { month: 'short', year: '2-digit' })
+        : new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }),
       value: vals.length ? Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 10) / 10 : null,
     }))
   }
@@ -197,6 +217,18 @@ export default function InsightsPage() {
   const carbsSeries = buildSeries(meals, (r) => r.nutrition?.carbs ?? null)
   const sugarSeries = buildSeries(meals, (r) => r.nutrition?.sugar ?? null)
   const sodiumSeries = buildSeries(meals, (r) => r.nutrition?.sodium ?? null)
+  const satfatSeries = buildSeries(meals, (r) => r.nutrition?.satfat ?? null)
+  const fibreSeries = buildSeries(meals, (r) => r.nutrition?.fibre ?? null)
+
+  /* Cholesterol trend series from the lipid-panel JSON. mg/dL conversion is
+     applied at save time, so stored values are always mmol/L. */
+  const ldlSeries = buildSeries(lipids, (r) => r.lipidPanel?.ldl ?? null)
+  const hdlSeries = buildSeries(lipids, (r) => r.lipidPanel?.hdl ?? null)
+  const tcSeries = buildSeries(lipids, (r) => r.lipidPanel?.totalCholesterol ?? null)
+  const tgSeries = buildSeries(lipids, (r) => r.lipidPanel?.triglycerides ?? null)
+  const ldlValues = lipids.map((r) => r.lipidPanel?.ldl).filter((v): v is number => v != null)
+  const ldlAvg = avg(ldlValues)
+  const lipidLatest = lipids[0]
 
   /* Connections: before/after glucose pairs around a meal time */
   const connections = useMemo(() => {
@@ -240,6 +272,12 @@ export default function InsightsPage() {
       findings.push(`Average blood pressure ${bpAvg}/${bpDiaAvg} mmHg across ${bpPairs.length} readings`)
     }
     if (kcalAvg !== null) findings.push(`Meals averaged ${kcalAvg} kcal across ${meals.length} recorded meals`)
+    if (ldlAvg !== null) {
+      const target = profile.professionalLdlTarget ? Number(profile.professionalLdlTarget) : null
+      findings.push(`Average LDL cholesterol ${ldlAvg} mmol/L across ${ldlValues.length} lipid panels${target ? ` — professional-set target ${target} mmol/L` : ' (general reference: below 2.6 mmol/L optimal)'}`)
+    }
+    const tcLatest = lipids[0]?.lipidPanel?.totalCholesterol
+    if (tcLatest != null) findings.push(`Most recent total cholesterol ${tcLatest} mmol/L`)
     if (findings.length === 0) {
       setSummary('Not enough data yet for this period. Scan your meals or record health measurements to unlock your summary.')
       setGenerating(false)
@@ -263,7 +301,15 @@ export default function InsightsPage() {
             stats: {
               glucose: { average: glucoseAvg, readings: glucoseValues.length, elevatedCount: glucoseElevated },
               bloodPressure: { averageSystolic: bpAvg, averageDiastolic: bpDiaAvg, readings: bpPairs.length },
-              nutrition: { avgKcal: kcalAvg, mealsRecorded: meals.length },
+              cholesterol: ldlValues.length
+                ? {
+                    averageLdl: ldlAvg,
+                    panels: lipids.length,
+                    latestTotalCholesterol: lipids[0]?.lipidPanel?.totalCholesterol ?? null,
+                    professionalLdlTarget: profile.professionalLdlTarget ? Number(profile.professionalLdlTarget) : null,
+                  }
+                : null,
+              nutrition: { avgKcal: kcalAvg, mealsRecorded: meals.length, avgSatfat: satfatSeries.reduce((a, b) => (b.value != null ? a + b.value : a), 0) / Math.max(1, satfatSeries.filter(b => b.value != null).length) || null },
             },
             findings,
           }),
@@ -301,8 +347,8 @@ export default function InsightsPage() {
       <main className="flex flex-1 flex-col gap-5 px-6 pb-36 pt-2">
         {/* Range selector */}
         <section aria-label="Date range">
-          <div className="flex items-center gap-2">
-            {(['7d', '30d'] as const).map((r) => (
+          <div className="flex items-center gap-2 overflow-x-auto pb-1">
+            {(['7d', '30d', '3m', '6m', '12m'] as const).map((r) => (
               <button
                 key={r}
                 type="button"
@@ -410,6 +456,24 @@ export default function InsightsPage() {
             </div>
             <TrendChart title="Blood glucose trend" unit="mmol/L" data={glucoseSeries} />
             <TrendChart title="Blood pressure trend (systolic & diastolic)" unit="mmHg" data={bpSeries} color="#4a7ba6" />
+            {lipids.length > 0 && (
+              <>
+                <div className="grid grid-cols-2 gap-3">
+                  <StatCard icon={TestTube2} label="Latest LDL" value={lipidLatest?.lipidPanel?.ldl != null ? String(lipidLatest.lipidPanel.ldl) : 'Not recorded'} unit="mmol/L" when={lipidLatest ? lipidLatest.date : '—'} sample={ldlValues.length} />
+                  <StatCard icon={TestTube2} label="Latest total cholesterol" value={lipidLatest?.lipidPanel?.totalCholesterol != null ? String(lipidLatest.lipidPanel.totalCholesterol) : 'Not recorded'} unit="mmol/L" when={lipidLatest ? lipidLatest.date : '—'} sample={lipids.length} />
+                </div>
+                <TrendChart title="LDL cholesterol trend" unit="mmol/L" data={ldlSeries} color="#c2703d" target={profile.professionalLdlTarget ? Number(profile.professionalLdlTarget) : null} />
+                <TrendChart title="HDL cholesterol trend" unit="mmol/L" data={hdlSeries} color="#4a7ba6" />
+                <TrendChart title="Total cholesterol trend" unit="mmol/L" data={tcSeries} />
+                <TrendChart title="Triglycerides trend" unit="mmol/L" data={tgSeries} color="#8a6fb8" />
+                <p className="text-xs font-bold text-ink-soft">
+                  Cholesterol reference ranges are general adult references (MOH CPG) — not a
+                  diagnosis. Individual treatment targets depend on cardiovascular risk: discuss
+                  results with your healthcare professional. Lipid results reflect blood tests,
+                  not meals.
+                </p>
+              </>
+            )}
             <p className="text-xs font-bold text-ink-soft">
               Missing days are left blank. Trends describe your records
               only.
@@ -429,6 +493,8 @@ export default function InsightsPage() {
             <TrendChart title="Carbohydrates per meal" unit="g" data={carbsSeries} target={carbsTarget ? Math.round(carbsTarget / 3) : null} />
             <TrendChart title="Total sugar per meal" unit="g" data={sugarSeries} />
             <TrendChart title="Sodium per meal" unit="mg" data={sodiumSeries} color="#4a7ba6" target={sodiumTarget ? Math.round(sodiumTarget / 3) : null} />
+            <TrendChart title="Saturated fat per meal" unit="g" data={satfatSeries} color="#c2703d" target={satfatTarget ? Math.round(satfatTarget / 3) : null} />
+            <TrendChart title="Dietary fibre per meal" unit="g" data={fibreSeries} color="#4f8a54" />
             <p className="text-xs font-bold text-ink-soft">
               Reference lines use your confirmed targets (divided per meal for comparison). Free-sugar
               guidance is not applied to estimated total sugar.

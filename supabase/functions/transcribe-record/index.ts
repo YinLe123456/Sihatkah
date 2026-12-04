@@ -36,7 +36,7 @@ const MAX_AUDIO_BASE64 = 8 * 1024 * 1024 // ~6 MB raw audio, ample for 60 s
 
 interface ExtractedRecord {
   category:
-    | 'glucose' | 'bloodPressure' | 'weight' | 'temperature'
+    | 'glucose' | 'bloodPressure' | 'cholesterol' | 'weight' | 'temperature'
     | 'meal' | 'medication' | 'symptoms' | 'activity' | 'note'
   /** Numeric value(s); null for meals/symptoms. */
   value: string | null
@@ -55,11 +55,12 @@ const EXTRACT_PROMPT = `You convert spoken health logs into structured records f
 The transcript may contain MULTIPLE records (e.g. "my sugar was 8.5 before breakfast, I ate nasi lemak and took metformin"). Extract each one separately.
 
 Return ONLY valid JSON (no markdown):
-{"transcript":"<the full spoken text>","records":[{"category":"glucose|bloodPressure|weight|temperature|meal|medication|symptoms|activity|note","title":"<short title>","value":"<number or systolic/diastolic like 128/82, or null>","unit":"<mmol/L|mmHg|kg|°C|dose|null>","description":"<one-line summary>","context":"<fasting|before breakfast|after meal|random|breakfast|lunch|dinner|null>","time":"<HH:MM or null>","confidence":"high|medium|low"}]}
+{"transcript":"<the full spoken text>","records":[{"category":"glucose|bloodPressure|cholesterol|weight|temperature|meal|medication|symptoms|activity|note","title":"<short title>","value":"<number or systolic/diastolic like 128/82, or null>","unit":"<mmol/L|mmHg|kg|°C|dose|null>","description":"<one-line summary>","context":"<fasting|before breakfast|after meal|random|breakfast|lunch|dinner|null>","time":"<HH:MM or null>","confidence":"high|medium|low"}]}
 
 Rules:
 - Blood pressure: value "systolic/diastolic" (e.g. "128/82"), unit "mmHg".
 - Glucose: unit null unless the speaker clearly stated mmol/L or mg/dL.
+- Cholesterol / lipid panel: use category "cholesterol" when the speaker reports laboratory lipid results (total cholesterol, LDL, HDL, triglycerides, non-HDL). Put the FIRST stated lipid value in "value" (usually total cholesterol or LDL), unit "mmol/L" or "mg/dL" only if clearly stated (null otherwise), and list EVERY stated lipid value with its number in the description (e.g. "Total 5.8, LDL 3.9, HDL 1.1, triglycerides 2.0"). Mention fasting only if the speaker said they fasted. Never infer unstated values; if only one lipid value is spoken, list just that one.
 - Do not invent values, times, or medication names that were not spoken.
 - If a value is unclear in the audio, set confidence "low" and say what you heard in the description.
 - Keep the original language of what was spoken in the description.

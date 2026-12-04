@@ -10,6 +10,7 @@ import {
   Pill,
   Sparkles,
   Utensils,
+  TestTube2,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { Link } from 'react-router-dom'
@@ -20,11 +21,12 @@ import type { DiaryRecord } from '../state/RecordsContext'
 import { jsPDF } from 'jspdf'
 
 type RangeKey = '7d' | '30d' | 'custom'
-type SectionKey = 'glucose' | 'bloodPressure' | 'food' | 'medication' | 'lifestyle' | 'routine'
+type SectionKey = 'glucose' | 'bloodPressure' | 'cholesterol' | 'food' | 'medication' | 'lifestyle' | 'routine'
 
 const sectionsMeta: { key: SectionKey; label: string; desc: string; icon: LucideIcon }[] = [
   { key: 'glucose', label: 'Blood glucose', desc: 'Readings, averages and times', icon: Droplet },
   { key: 'bloodPressure', label: 'Blood pressure', desc: 'Systolic/diastolic readings', icon: HeartPulse },
+  { key: 'cholesterol', label: 'Cholesterol / lipid panel', desc: 'LDL, HDL, total cholesterol, triglycerides', icon: TestTube2 },
   { key: 'food', label: 'Food and nutrition', desc: 'Meals with estimated nutrition', icon: Utensils },
   { key: 'medication', label: 'Medication records', desc: 'Scheduled doses and intake', icon: Pill },
   { key: 'lifestyle', label: 'Lifestyle and symptoms', desc: 'Sleep, exercise and symptoms', icon: Moon },
@@ -53,6 +55,7 @@ export default function ReportsPage() {
   const [selected, setSelected] = useState<SectionKey[]>([
     'glucose',
     'bloodPressure',
+    'cholesterol',
     'food',
     'medication',
     'lifestyle',
@@ -73,6 +76,8 @@ export default function ReportsPage() {
         return inRange.filter((r) => r.category === 'glucose' && r.value)
       case 'bloodPressure':
         return inRange.filter((r) => r.category === 'bloodPressure' && r.value)
+      case 'cholesterol':
+        return inRange.filter((r) => r.category === 'cholesterol' && r.lipidPanel)
       case 'food':
         return inRange.filter((r) => r.category === 'meal')
       case 'medication':
@@ -88,9 +93,20 @@ export default function ReportsPage() {
   const bpSystolic = sectionRecords('bloodPressure').map((r) => Number((r.value ?? '').split('/')[0])).filter((v) => !Number.isNaN(v))
   const mealNutrition = sectionRecords('food').filter((r) => r.nutrition)
 
+  const lipidPanels = sectionRecords('cholesterol')
+  const ldlAll = lipidPanels.map((r) => r.lipidPanel?.ldl).filter((v): v is number => v != null)
+  const tcAll = lipidPanels.map((r) => r.lipidPanel?.totalCholesterol).filter((v): v is number => v != null)
+  const hdlAll = lipidPanels.map((r) => r.lipidPanel?.hdl).filter((v): v is number => v != null)
+  const tgAll = lipidPanels.map((r) => r.lipidPanel?.triglycerides).filter((v): v is number => v != null)
+
   const stats = {
     glucoseAvg: avg(glucoseValues),
     bpAvg: avg(bpSystolic),
+    ldlAvg: avg(ldlAll),
+    tcAvg: avg(tcAll),
+    hdlAvg: avg(hdlAll),
+    tgAvg: avg(tgAll),
+    lipidCount: lipidPanels.length,
     kcalAvg: avg(mealNutrition.map((r) => r.nutrition!.kcal).filter((v): v is number => v != null)),
     carbsAvg: avg(mealNutrition.map((r) => r.nutrition!.carbs).filter((v): v is number => v != null)),
     sodiumAvg: avg(mealNutrition.map((r) => r.nutrition!.sodium).filter((v): v is number => v != null)),
@@ -126,6 +142,26 @@ export default function ReportsPage() {
       else {
         if (stats.bpAvg !== null) lines.push(`  Average systolic: ${stats.bpAvg} mmHg (n=${stats.bpCount})`)
         recs.forEach((r) => lines.push(`  ${r.date} ${r.time} - ${r.value} mmHg`))
+      }
+      lines.push('')
+    }
+    if (selected.includes('cholesterol')) {
+      lines.push('CHOLESTEROL / LIPID PANEL')
+      const recs = sectionRecords('cholesterol')
+      if (recs.length === 0) lines.push('  No lipid panels recorded in this period.')
+      else {
+        if (stats.ldlAvg !== null) lines.push(`  Average LDL: ${stats.ldlAvg} mmol/L (n=${ldlAll.length})`)
+        if (stats.tcAvg !== null) lines.push(`  Average total cholesterol: ${stats.tcAvg} mmol/L`)
+        if (stats.hdlAvg !== null) lines.push(`  Average HDL: ${stats.hdlAvg} mmol/L`)
+        if (stats.tgAvg !== null) lines.push(`  Average triglycerides: ${stats.tgAvg} mmol/L`)
+        if (profile.professionalLdlTarget) lines.push(`  Professional-set LDL target: ${profile.professionalLdlTarget} mmol/L`)
+        recs.forEach((r) => {
+          const p = r.lipidPanel!
+          const f = (v: number | null | undefined) => (v == null ? '—' : String(Math.round(v * 100) / 100))
+          lines.push(`  ${r.date} - TC ${f(p.totalCholesterol)} · LDL ${f(p.ldl)} · HDL ${f(p.hdl)} · TG ${f(p.triglycerides)} mmol/L${p.fasting === 'fasting' ? ' (fasting)' : p.fasting === 'non-fasting' ? ' (non-fasting)' : ''}${p.labRanges ? ` | lab ranges: ${p.labRanges}` : ''}`)
+        })
+        lines.push('  Values are laboratory results interpreted against general reference')
+        lines.push('  ranges (MOH CPG). This is not a diagnosis or medication advice.')
       }
       lines.push('')
     }
@@ -168,6 +204,7 @@ export default function ReportsPage() {
     }
     lines.push('DATA COMPLETENESS')
     lines.push(`  Health measurements: ${stats.glucoseCount + stats.bpCount} readings`)
+    lines.push(`  Lipid panels: ${stats.lipidCount}`)
     lines.push(`  Meals with estimated nutrition: ${stats.mealsWithNutrition} of ${stats.mealCount}`)
     lines.push('  Notes: Measurements above are actual recorded values. Nutritional values are')
     lines.push('  estimates from food scans, not measurements. This report contains')

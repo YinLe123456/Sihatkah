@@ -208,6 +208,10 @@ interface IngredientNutrients {
   protein: number | null
   fat: number | null
   satfat: number | null
+  /** Dietary trans fat (g/100g) — optional, from reference data when present. */
+  transfat: number | null
+  /** Dietary cholesterol (mg/100g) — food content, NOT a blood measurement. */
+  dietChol: number | null
   fibre: number | null
 }
 
@@ -220,7 +224,7 @@ interface LookupResult {
 }
 
 function emptyNutrients(): IngredientNutrients {
-  return { kcal: null, carbs: null, sugar: null, freeSugar: null, sodium: null, protein: null, fat: null, satfat: null, fibre: null }
+  return { kcal: null, carbs: null, sugar: null, freeSugar: null, sodium: null, protein: null, fat: null, satfat: null, transfat: null, dietChol: null, fibre: null }
 }
 
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000
@@ -445,6 +449,8 @@ const NUTRIENT_IDS: Record<number, keyof IngredientNutrients> = {
   1003: 'protein',
   1004: 'fat',
   1258: 'satfat',
+  1298: 'transfat',
+  1253: 'dietChol',
   1079: 'fibre',
 }
 
@@ -814,6 +820,8 @@ function offNutrients(p: OffProduct): IngredientNutrients & { perServing?: Ingre
     protein: num(n['proteins_100g']),
     fat: num(n['fat_100g']),
     satfat: num(n['saturated-fat_100g']),
+    transfat: num(n['trans-fat_100g']),
+    dietChol: num(n['cholesterol_100g']) !== null ? Math.round(((num(n['cholesterol_100g']) as number) * 1000) * 10) / 10 : null, // OFF cholesterol is g? mg field: keep raw mg
     fibre: num(n['fiber_100g']),
   }
   const perServing: IngredientNutrients = {
@@ -825,6 +833,8 @@ function offNutrients(p: OffProduct): IngredientNutrients & { perServing?: Ingre
     protein: num(n['proteins_serving']),
     fat: num(n['fat_serving']),
     satfat: num(n['saturated-fat_serving']),
+    transfat: num(n['trans-fat_serving']),
+    dietChol: num(n['cholesterol_serving']),
     fibre: num(n['fiber_serving']),
   }
   const sq = typeof p.serving_quantity === 'string' ? parseFloat(p.serving_quantity) : p.serving_quantity
@@ -1102,7 +1112,7 @@ Deno.serve(async (req) => {
     const unmatched: string[] = []
     const partialNotes: string[] = []
     const totals: Record<keyof IngredientNutrients, number> = {
-      kcal: 0, carbs: 0, sugar: 0, freeSugar: 0, sodium: 0, protein: 0, fat: 0, satfat: 0, fibre: 0,
+      kcal: 0, carbs: 0, sugar: 0, freeSugar: 0, sodium: 0, protein: 0, fat: 0, satfat: 0, transfat: 0, dietChol: 0, fibre: 0,
     }
     const covered: (keyof IngredientNutrients)[] = []
 
@@ -1236,6 +1246,8 @@ Deno.serve(async (req) => {
       protein: completeNutrient('protein') ? Math.round(totals.protein * 10) / 10 : null,
       fat: completeNutrient('fat') ? Math.round(totals.fat * 10) / 10 : null,
       satfat: completeNutrient('satfat') ? Math.round(totals.satfat * 10) / 10 : null,
+      transfat: completeNutrient('transfat') ? Math.round(totals.transfat * 10) / 10 : null,
+      dietChol: completeNutrient('dietChol') ? Math.round(totals.dietChol) : null,
       fibre: completeNutrient('fibre') ? Math.round(totals.fibre * 10) / 10 : null,
     }
 

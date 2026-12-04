@@ -18,7 +18,12 @@ import {
 import Button from './Button'
 import TextInput from './TextInput'
 import { useMedication } from '../state/MedicationContext'
-import { assessGlucose, assessBloodPressure, assessWeight, assessTemperature } from '../services/healthAssessment'
+import { useOnboarding } from '../state/OnboardingContext'
+import { assessGlucose, assessBloodPressure, assessWeight, assessTemperature, assessLipids } from '../services/healthAssessment'
+import type { LipidPanel } from '../state/RecordsContext'
+import { deriveNonHdl, lipidToMmol } from '../state/RecordsContext'
+import { analyseLipidReport, compressReportImage, type ExtractedLipidPanel } from '../services/lipidReport'
+import { FileText } from 'lucide-react'
 import MedicalDeviceScan from './MedicalDeviceScan'
 import type { DeviceType } from './MedicalDeviceScan'
 import { startRecording, transcribeRecording } from '../services/voiceRecord'
@@ -43,6 +48,7 @@ export interface RecordDraft {
     urgent: boolean
     source: string
   } | null
+  lipidPanel?: LipidPanel
   nutrition?: {
     kcal: number | null
     satfat?: number | null
@@ -59,7 +65,7 @@ export interface RecordDraft {
   }
 }
 
-export type SheetStep = 'options' | 'scan-type' | 'device-select' | 'voice' | 'review' | 'form'
+export type SheetStep = 'options' | 'scan-type' | 'device-select' | 'lipid-report' | 'voice' | 'review' | 'form'
 
 interface RecordBottomSheetProps {
   open: boolean
@@ -82,6 +88,7 @@ const categoryOptions = [
   { id: 'meal', label: 'Food and drinks', unit: '' },
   { id: 'glucose', label: 'Blood glucose', unit: 'mmol/L' },
   { id: 'bloodPressure', label: 'Blood pressure', unit: 'mmHg' },
+  { id: 'cholesterol', label: 'Cholesterol / lipid panel', unit: 'mmol/L' },
   { id: 'medication', label: 'Medication', unit: '' },
   { id: 'sleep', label: 'Sleep', unit: 'hrs' },
   { id: 'weight', label: 'Weight', unit: 'kg' },
@@ -98,6 +105,11 @@ export default function RecordBottomSheet({
   initialStep,
 }: RecordBottomSheetProps & { initialStep?: SheetStep }) {
   const { schedules } = useMedication()
+  const { profile: onboardingProfile } = useOnboarding()
+  // Professional-set LDL target (mmol/L) — only a doctor/dietitian value.
+  const professionalLdlTarget = onboardingProfile.professionalLdlTarget
+    ? Number(onboardingProfile.professionalLdlTarget)
+    : undefined
   const editing = Boolean(editRecord)
   const [step, setStep] = useState<SheetStep>(editing ? 'form' : (initialStep ?? 'options'))
   const [category, setCategory] = useState(editRecord?.category ?? 'glucose')
@@ -111,6 +123,20 @@ export default function RecordBottomSheet({
   const [time, setTime] = useState(editRecord?.time ?? nowTime())
   const [method, setMethod] = useState<'voice' | 'manual' | 'ai'>(editRecord?.method === 'ai' ? 'manual' : (editRecord?.method ?? 'manual'))
   const [nutrition, setNutrition] = useState<RecordDraft['nutrition']>(editRecord?.nutrition)
+  // Cholesterol / lipid panel state (mmol/L internally; display unit toggle).
+  const [lipidUnit, setLipidUnit] = useState<'mmol/L' | 'mg/dL'>(editRecord?.unit === 'mg/dL' ? 'mg/dL' : 'mmol/L')
+  const [lipid, setLipid] = useState({
+    totalCholesterol: editRecord?.lipidPanel?.totalCholesterol?.toString() ?? '',
+    ldl: editRecord?.lipidPanel?.ldl?.toString() ?? '',
+    hdl: editRecord?.lipidPanel?.hdl?.toString() ?? '',
+    triglycerides: editRecord?.lipidPanel?.triglycerides?.toString() ?? '',
+    labRanges: editRecord?.lipidPanel?.labRanges ?? '',
+  })
+  const [lipidFasting, setLipidFasting] = useState<'fasting' | 'non-fasting' | 'unknown'>(editRecord?.lipidPanel?.fasting ?? 'unknown')
+  // AI blood-report extraction state
+  const [reportPhase, setReportPhase] = useState<'idle' | 'busy' | 'done'>('idle')
+  const [reportError, setReportError] = useState('')
+  const [reportInfo, setReportInfo] = useState<ExtractedLipidPanel | null>(null)
 
   // Voice flow state
   const [phase, setPhase] = useState<'idle' | 'recording' | 'processing' | 'done'>('idle')
@@ -130,6 +156,8 @@ export default function RecordBottomSheet({
   // Medication intake selection (manual form)
   const [medScheduleId, setMedScheduleId] = useState('')
   const [deviceScan, setDeviceScan] = useState<DeviceType | null>(null)
+  const reportCameraRef = useRef<HTMLInputElement>(null)
+  const reportFileRef = useRef<HTMLInputElement>(null)
 
   // Close on Escape; lock body scroll while open.
   useEffect(() => {
@@ -177,6 +205,11 @@ export default function RecordBottomSheet({
       setVoiceUnit('mmol/L')
       setMedScheduleId('')
       setDeviceScan(null)
+      setReportPhase('idle')
+      setReportError('')
+      setReportInfo(null)
+      setLipidFasting('unknown')
+      setLipidUnit('mmol/L')
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
@@ -207,10 +240,59 @@ export default function RecordBottomSheet({
     setTime(r.time && /^([01]\d|2[0-3]):[0-5]\d$/.test(r.time) ? r.time : nowTime())
     const [first,second] = String(r.value ?? '').split('/')
     setValue(first); setValue2(second ?? ''); setNutrition(undefined)
+    if (cat === 'cholesterol') {
+      // Voice-extracted lipid values: put the primary value in total
+      // cholesterol; the description carries the full spoken panel. The user
+      // reviews and corrects each field before saving.
+      setLipid((prev) => ({ ...prev, totalCholesterol: first ?? '', ldl: prev.ldl }))
+      setLipidUnit(r.unit === 'mg/dL' ? 'mg/dL' : 'mmol/L')
+      if (/fast/i.test(r.context ?? '')) setLipidFasting('fasting')
+      setVoiceUnit('')
+      setMissingInfo((r.confidence === 'low' ? ['Please verify the extracted lipid values.'] : []).concat(['Confirm each lipid value in the panel fields.']))
+      return
+    }
     setVoiceUnit(r.unit === 'mg/dL' ? 'mg/dL' : r.unit === 'mmol/L' ? 'mmol/L' : '')
     setMissingInfo((r.confidence === 'low' ? ['Please verify the extracted information.'] : []).concat(cat === 'glucose' && !r.unit ? ['Confirm glucose unit.'] : []))
     if (r.category === 'temperature') setDescription(`${r.value ?? ''} ${r.unit ?? ''} ${r.description ?? ''}`.trim())
   }
+  // ---- AI blood-report extraction (cholesterol) ----
+  async function runReportScan(file: File) {
+    setReportError('')
+    if (file.size > 20 * 1024 * 1024) { setReportError('Image is too large (max 20 MB).'); return }
+    setReportPhase('busy'); setMethod('ai'); setCategory('cholesterol')
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(reader.result as string)
+        reader.onerror = () => reject(new Error('Could not read the image.'))
+        reader.readAsDataURL(file)
+      })
+      const compressed = await compressReportImage(dataUrl)
+      const extracted = await analyseLipidReport(compressed)
+      setReportInfo(extracted)
+      // Populate the confirmation form — the user MUST review before saving.
+      // mg/dL reports are converted to mmol/L for storage.
+      const conv = (v: number | null, kind: 'cholesterol' | 'triglycerides') =>
+        v == null ? '' : String(lipidToMmol(v, kind))
+      setLipid({
+        totalCholesterol: conv(extracted.totalCholesterol, 'cholesterol'),
+        ldl: conv(extracted.ldl, 'cholesterol'),
+        hdl: conv(extracted.hdl, 'cholesterol'),
+        triglycerides: conv(extracted.triglycerides, 'triglycerides'),
+        labRanges: extracted.labRanges ?? '',
+      })
+      setLipidFasting(extracted.fasting)
+      if (extracted.testDate && /^\d{4}-\d{2}-\d{2}$/.test(extracted.testDate)) setDate(extracted.testDate)
+      setReportPhase('done')
+      if (!extracted.readable) {
+        setReportError('No lipid values could be read confidently. Please enter them manually below — nothing was guessed.')
+      }
+    } catch (err) {
+      setReportPhase('idle')
+      setReportError(err instanceof Error ? err.message : 'Report analysis failed.')
+    }
+  }
+
   async function stopVoice() {
     const handle = recording.current; if (!handle) return
     recording.current = null; const run = generation.current; setPhase('processing')
@@ -230,7 +312,14 @@ export default function RecordBottomSheet({
     let finalValue = needsValue ? value : undefined
     let finalUnit: string | undefined = needsValue ? selectedCategory?.unit : undefined
     if (category === 'glucose') finalUnit = voiceUnit
-    if (needsValue && (!value.trim() || !Number.isFinite(Number(value)) || Number(value) <= 0 || (category === 'glucose' && !finalUnit) || (category === 'bloodPressure' && (!value2.trim() || !Number.isFinite(Number(value2)) || Number(value2) <= 0 || Number(value2) >= Number(value))))) { setVoiceError('Enter valid readings and confirm the unit.'); return }
+    if (category === 'cholesterol') {
+      // Lipid panel: at least one value required; all must be positive.
+      const bad = Object.entries(lipid).filter(([k, v]) => k !== 'labRanges' && v.trim() && (Number(v) <= 0 || !Number.isFinite(Number(v))))
+      if (bad.length || (!lipid.totalCholesterol.trim() && !lipid.ldl.trim() && !lipid.hdl.trim() && !lipid.triglycerides.trim())) {
+        setVoiceError('Enter at least one lipid value (all values must be positive numbers).')
+        return
+      }
+    } else if (needsValue && (!value.trim() || !Number.isFinite(Number(value)) || Number(value) <= 0 || (category === 'glucose' && !finalUnit) || (category === 'bloodPressure' && (!value2.trim() || !Number.isFinite(Number(value2)) || Number(value2) <= 0 || Number(value2) >= Number(value))))) { setVoiceError('Enter valid readings and confirm the unit.'); return }
     setVoiceError('')
     let finalTitle = title || catMeta?.label || 'Record'
     let finalDescription = description
@@ -265,6 +354,49 @@ export default function RecordBottomSheet({
     } else if (category === 'note' && voiceUnit === '°C' && Number.isFinite(n) && n > 0) {
       assessment = assessTemperature({ celsius: n })
     }
+
+    // Cholesterol: build the lipid panel (converted to mmol/L for storage)
+    // and run the guideline assessment against it.
+    let lipidPanel: LipidPanel | undefined
+    if (category === 'cholesterol') {
+      const conv = (v: string, kind: 'cholesterol' | 'triglycerides') => {
+        const num = Number(v)
+        if (!v.trim() || !Number.isFinite(num) || num <= 0) return null
+        return lipidUnit === 'mg/dL' ? lipidToMmol(num, kind) : Math.round(num * 100) / 100
+      }
+      const tc = conv(lipid.totalCholesterol, 'cholesterol')
+      const hdl = conv(lipid.hdl, 'cholesterol')
+      const panel: LipidPanel = {
+        totalCholesterol: tc,
+        ldl: conv(lipid.ldl, 'cholesterol'),
+        hdl,
+        triglycerides: conv(lipid.triglycerides, 'triglycerides'),
+        nonHdl: deriveNonHdl({ totalCholesterol: tc, hdl }),
+        fasting: lipidFasting,
+        labRanges: lipid.labRanges.trim() || undefined,
+        notes: description.trim() || undefined,
+        extractedFromReport: method === 'ai',
+      }
+      lipidPanel = panel
+      assessment = assessLipids({
+        totalCholesterol: panel.totalCholesterol,
+        ldl: panel.ldl,
+        hdl: panel.hdl,
+        triglycerides: panel.triglycerides,
+        nonHdl: panel.nonHdl,
+        fasting: panel.fasting,
+        professionalLdlTarget: professionalLdlTarget,
+        labRanges: panel.labRanges,
+      })
+      finalValue = panel.ldl != null
+        ? String(panel.ldl)
+        : panel.totalCholesterol != null
+          ? String(panel.totalCholesterol)
+          : undefined
+      finalUnit = 'mmol/L'
+      finalTitle = title || 'Lipid panel'
+    }
+
     onSave?.({
       category,
       title: finalTitle,
@@ -274,11 +406,14 @@ export default function RecordBottomSheet({
       context,
       time,
       method,
+      lipidPanel,
       nutrition: category === 'meal'
         ? nutrition
-        : assessment
-          ? ({ assessment } as unknown as RecordDraft['nutrition'])
-          : undefined,
+        : category === 'cholesterol'
+          ? (assessment ? ({ assessment } as unknown as RecordDraft['nutrition']) : undefined)
+          : assessment
+            ? ({ assessment } as unknown as RecordDraft['nutrition'])
+            : undefined,
     })
     onClose()
   }
@@ -369,6 +504,98 @@ export default function RecordBottomSheet({
                 <span className="block text-lg font-bold text-ink">Manual Entry</span>
                 <span className="block text-sm text-ink-soft">Fill in the details yourself.</span>
               </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setCategory('cholesterol')
+                setReportPhase('idle')
+                setReportError('')
+                setStep('lipid-report')
+              }}
+              className="flex min-h-20 w-full items-center gap-3 rounded-2xl bg-peach-50 px-5 py-4 text-left transition-colors hover:bg-peach-100"
+            >
+              <FileText size={26} strokeWidth={2} className="shrink-0 text-ocean-600" aria-hidden="true" />
+              <span className="min-w-0 flex-1">
+                <span className="block text-lg font-bold text-ink">Upload Blood Test Report</span>
+                <span className="block text-sm text-ink-soft">
+                  Extract your lipid panel from a lab report photo.
+                </span>
+              </span>
+            </button>
+          </div>
+        )}
+
+        {/* Step: lipid report upload (AI extraction → confirmation form) */}
+        {step === 'lipid-report' && (
+          <div className="flex flex-col gap-4 py-2">
+            <h3 className="text-lg font-extrabold text-ink">Blood test report</h3>
+            <p className="text-sm leading-snug text-ink-soft">
+              Upload or capture a photo of your laboratory lipid report. Sihatkah reads the
+              printed values for you — you always review and confirm them before anything is
+              saved. Unreadable results are never guessed.
+            </p>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => reportCameraRef.current?.click()}
+                className="flex min-h-24 flex-col items-center justify-center gap-2 rounded-2xl border-2 border-hairline bg-white p-4 text-center transition-colors hover:border-ocean-600"
+              >
+                <Camera size={24} strokeWidth={2} className="text-ocean-600" aria-hidden="true" />
+                <span className="text-sm font-extrabold text-ink">Camera</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => reportFileRef.current?.click()}
+                className="flex min-h-24 flex-col items-center justify-center gap-2 rounded-2xl border-2 border-hairline bg-white p-4 text-center transition-colors hover:border-ocean-600"
+              >
+                <FileText size={24} strokeWidth={2} className="text-ocean-600" aria-hidden="true" />
+                <span className="text-sm font-extrabold text-ink">Upload file</span>
+              </button>
+            </div>
+            <input
+              ref={reportCameraRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              onChange={(e) => { const f = e.target.files?.[0]; if (f) void runReportScan(f); e.target.value = '' }}
+            />
+            <input
+              ref={reportFileRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => { const f = e.target.files?.[0]; if (f) void runReportScan(f); e.target.value = '' }}
+            />
+            {reportPhase === 'busy' && (
+              <p role="status" className="text-center text-sm font-bold text-ocean-600">
+                Reading your report…
+              </p>
+            )}
+            {reportPhase === 'done' && reportInfo?.readable && (
+              <div className="rounded-card bg-ocean-50 p-4 text-sm text-ink">
+                <p className="font-extrabold">Values extracted — please review below.</p>
+                {reportInfo.notes.length > 0 && (
+                  <ul className="mt-2 list-disc pl-4 text-xs text-ink-soft">
+                    {reportInfo.notes.map((n) => <li key={n}>{n}</li>)}
+                  </ul>
+                )}
+              </div>
+            )}
+            {reportError && <p role="alert" className="text-sm text-red-700">{reportError}</p>}
+            {(reportPhase === 'done' || reportError) && (
+              <Button fullWidth onClick={() => setStep('form')}>
+                Review &amp; Confirm Values
+              </Button>
+            )}
+            <button
+              type="button"
+              onClick={() => { setCategory('cholesterol'); setStep('form') }}
+              className="min-h-12 text-center text-base font-bold text-ink-soft"
+            >
+              Enter values manually instead
             </button>
           </div>
         )}
@@ -772,6 +999,63 @@ export default function RecordBottomSheet({
               </fieldset>
             )}
 
+            {/* Cholesterol / lipid panel fields */}
+            {category === 'cholesterol' && (
+              <fieldset className="flex flex-col gap-3">
+                <legend className="mb-1.5 block text-base font-bold text-ink">
+                  Lipid panel values
+                </legend>
+                <label className="text-sm font-bold text-ink">
+                  Unit
+                  <select
+                    value={lipidUnit}
+                    onChange={(e) => setLipidUnit(e.target.value as 'mmol/L' | 'mg/dL')}
+                    className="mt-1 min-h-12 w-full rounded-2xl border-2 border-hairline bg-white px-3 text-base font-bold text-ink focus:border-ocean-600 focus:outline-none"
+                  >
+                    <option value="mmol/L">mmol/L</option>
+                    <option value="mg/dL">mg/dL</option>
+                  </select>
+                </label>
+                <div className="grid grid-cols-2 gap-3">
+                  <TextInput label="Total cholesterol" type="number" inputMode="decimal" placeholder={lipidUnit === 'mg/dL' ? 'e.g. 200' : 'e.g. 5.2'} value={lipid.totalCholesterol} onChange={(e) => setLipid({ ...lipid, totalCholesterol: e.target.value })} />
+                  <TextInput label="LDL cholesterol" type="number" inputMode="decimal" placeholder={lipidUnit === 'mg/dL' ? 'e.g. 130' : 'e.g. 3.4'} value={lipid.ldl} onChange={(e) => setLipid({ ...lipid, ldl: e.target.value })} />
+                  <TextInput label="HDL cholesterol" type="number" inputMode="decimal" placeholder={lipidUnit === 'mg/dL' ? 'e.g. 50' : 'e.g. 1.3'} value={lipid.hdl} onChange={(e) => setLipid({ ...lipid, hdl: e.target.value })} />
+                  <TextInput label="Triglycerides" type="number" inputMode="decimal" placeholder={lipidUnit === 'mg/dL' ? 'e.g. 150' : 'e.g. 1.7'} value={lipid.triglycerides} onChange={(e) => setLipid({ ...lipid, triglycerides: e.target.value })} />
+                </div>
+                {(() => {
+                  const tc = Number(lipid.totalCholesterol), hdl = Number(lipid.hdl)
+                  const nonHdl = lipid.totalCholesterol.trim() && lipid.hdl.trim() && Number.isFinite(tc) && Number.isFinite(hdl)
+                    ? Math.round((lipidUnit === 'mg/dL' ? tc - hdl : tc - hdl) * 100) / 100
+                    : null
+                  return nonHdl != null ? (
+                    <p className="text-xs font-bold text-ink-soft">Non-HDL (total − HDL): {nonHdl} {lipidUnit}</p>
+                  ) : null
+                })()}
+                <label className="text-sm font-bold text-ink">
+                  Fasting status
+                  <select
+                    value={lipidFasting}
+                    onChange={(e) => setLipidFasting(e.target.value as 'fasting' | 'non-fasting' | 'unknown')}
+                    className="mt-1 min-h-12 w-full rounded-2xl border-2 border-hairline bg-white px-3 text-base font-bold text-ink focus:border-ocean-600 focus:outline-none"
+                  >
+                    <option value="unknown">Not stated / unknown</option>
+                    <option value="fasting">Fasting test</option>
+                    <option value="non-fasting">Non-fasting test</option>
+                  </select>
+                </label>
+                <TextInput
+                  label="Laboratory reference ranges (optional, as printed on the report)"
+                  placeholder='e.g. TC < 5.2 mmol/L, LDL < 3.4 mmol/L'
+                  value={lipid.labRanges}
+                  onChange={(e) => setLipid({ ...lipid, labRanges: e.target.value })}
+                />
+                <p className="text-xs leading-snug text-ink-soft">
+                  Values are stored in mmol/L. mg/dL entries are converted automatically. These
+                  results are tracked against general references — never a diagnosis.
+                </p>
+              </fieldset>
+            )}
+
             <div className="grid grid-cols-2 gap-3">
               <TextInput
                 label="Date"
@@ -787,12 +1071,14 @@ export default function RecordBottomSheet({
               />
             </div>
 
-            <TextInput
-              label="Context (optional)"
-              placeholder="e.g. After breakfast"
-              value={context}
-              onChange={(e) => setContext(e.target.value)}
-            />
+            {category !== 'cholesterol' && (
+              <TextInput
+                label="Context (optional)"
+                placeholder="e.g. After breakfast"
+                value={context}
+                onChange={(e) => setContext(e.target.value)}
+              />
+            )}
 
             <TextInput
               label="Notes (optional)"

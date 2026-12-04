@@ -8,7 +8,11 @@ export interface Nutrition {
   fat: number | null
   fibre: number | null
   sodium: number | null // mg
-  satfat: number | null // g — from USDA reference data
+  satfat: number | null // g — from reference data
+  /** Dietary trans fat (g) — present only when the reference provides it. */
+  transfat?: number | null
+  /** Dietary cholesterol (mg) — FOOD content, never a blood measurement. */
+  dietChol?: number | null
   freeSugar?: number | null // g — distinct from total sugar; null when unknown
 }
 
@@ -178,6 +182,8 @@ export function scaleNutrition(nutrition: Nutrition, multiplier: number): Nutrit
     fibre: scale(nutrition.fibre),
     sodium: scale(nutrition.sodium),
     satfat: scale(nutrition.satfat),
+    transfat: nutrition.transfat == null ? null : scale(nutrition.transfat),
+    dietChol: nutrition.dietChol == null ? null : Math.round(nutrition.dietChol * multiplier),
   }
 }
 

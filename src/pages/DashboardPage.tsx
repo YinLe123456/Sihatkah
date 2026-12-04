@@ -9,12 +9,13 @@ import {
   HeartPulse,
   ScanLine,
   Sparkles,
+  TestTube2,
 } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import Logo from '../components/Logo'
 import { trackerMeta } from '../data/healthRecords'
-import { assessGlucose, assessBloodPressure } from '../services/healthAssessment'
+import { assessGlucose, assessBloodPressure, assessLipids } from '../services/healthAssessment'
 import AssessmentCard from '../components/AssessmentCard'
 import { useNotifications } from '../state/NotificationsContext'
 import { useMedication } from '../state/MedicationContext'
@@ -119,10 +120,13 @@ export default function DashboardPage() {
         acc.carbs = acc.carbs === null && r.nutrition.carbs == null ? null : (acc.carbs ?? 0) + (r.nutrition.carbs ?? 0)
         acc.sugar = acc.sugar === null && r.nutrition.sugar == null ? null : (acc.sugar ?? 0) + (r.nutrition.sugar ?? 0)
         acc.sodium = acc.sodium === null && r.nutrition.sodium == null ? null : (acc.sodium ?? 0) + (r.nutrition.sodium ?? 0)
+        acc.satfat = acc.satfat === null && r.nutrition.satfat == null ? null : (acc.satfat ?? 0) + (r.nutrition.satfat ?? 0)
+        acc.fibre = acc.fibre === null && r.nutrition.fibre == null ? null : (acc.fibre ?? 0) + (r.nutrition.fibre ?? 0)
+        acc.fat = acc.fat === null && r.nutrition.fat == null ? null : (acc.fat ?? 0) + (r.nutrition.fat ?? 0)
       }
       return acc
     },
-    { kcal: 0, carbs: (todayMeals.length ? null : 0) as number | null, sugar: (todayMeals.length ? null : 0) as number | null, sodium: (todayMeals.length ? null : 0) as number | null },
+    { kcal: 0, carbs: (todayMeals.length ? null : 0) as number | null, sugar: (todayMeals.length ? null : 0) as number | null, sodium: (todayMeals.length ? null : 0) as number | null, satfat: (todayMeals.length ? null : 0) as number | null, fibre: (todayMeals.length ? null : 0) as number | null, fat: (todayMeals.length ? null : 0) as number | null },
   )
   const kcalRounded = Math.round(totals.kcal)
   const energyIncomplete = records.filter(r=>r.category==='meal' && r.date===todayIso).some(r=>r.nutrition?.kcal == null || r.nutrition.partial === true)
@@ -145,6 +149,13 @@ export default function DashboardPage() {
     alerts.push({
       title: 'Carbohydrates approaching your target',
       body: `Estimated ${Math.round(totals.carbs)} g is near your ${carbsTarget} g reference.`,
+    })
+  }
+  const satfatTarget = targetFor('satfat')
+  if (profile.nutritionAlerts !== false && profile.conditions.includes('cholesterol') && reliableMeals && satfatTarget && totals.satfat !== null && totals.satfat > satfatTarget) {
+    alerts.push({
+      title: 'Saturated fat above your target',
+      body: `Estimated ${Math.round(totals.satfat)} g vs ${satfatTarget} g reference — reducing saturated fat supports healthy cholesterol (general guidance, not medical advice).`,
     })
   }
   if (profile.nutritionAlerts !== false && reliableMeals && sodiumTarget && totals.sodium !== null && totals.sodium > sodiumTarget) {
@@ -263,13 +274,48 @@ export default function DashboardPage() {
           <div className="grid grid-cols-2 gap-3">
             {(() => {
               const lastAssessments: Record<string, { title: string; assessment: Parameters<typeof AssessmentCard>[0]['assessment'] }> = {}
-              return (['glucose', 'bloodPressure'] as const).map((tracker) => {
+              // Condition-prioritised tiles: diabetes→glucose, hypertension→BP,
+              // cholesterol→lipid panel. Every tracked metric stays reachable
+              // (all relevant trackers render; general users see the default).
+              const conds = profile.conditions
+              const hasChol = conds.includes('cholesterol') || records.some(r => r.category === 'cholesterol')
+              const relevant: Array<'glucose' | 'bloodPressure' | 'cholesterol'> = hasChol
+                ? (conds.includes('diabetes') && conds.includes('hypertension')
+                    ? ['cholesterol', 'glucose', 'bloodPressure']
+                    : conds.includes('diabetes')
+                      ? ['glucose', 'cholesterol', 'bloodPressure']
+                      : conds.includes('hypertension')
+                        ? ['bloodPressure', 'cholesterol', 'glucose']
+                        : ['cholesterol', 'glucose', 'bloodPressure'])
+                : (conds.includes('diabetes') && conds.includes('hypertension')
+                    ? ['glucose', 'bloodPressure']
+                    : conds.includes('diabetes') ? ['glucose', 'bloodPressure']
+                    : conds.includes('hypertension') ? ['bloodPressure', 'glucose']
+                    : ['glucose', 'bloodPressure'])
+              return relevant.map((tracker) => {
               const meta = trackerMeta[tracker]
-              const Icon = tracker === 'glucose' ? Droplet : HeartPulse
-              const record = records.filter(r => r.category === tracker && r.value).sort((a,b) => `${b.date}T${b.time}`.localeCompare(`${a.date}T${a.time}`))[0]
+              const Icon = tracker === 'glucose' ? Droplet : tracker === 'bloodPressure' ? HeartPulse : TestTube2
+              const record = records.filter(r => r.category === tracker && (r.value || r.lipidPanel)).sort((a,b) => `${b.date}T${b.time}`.localeCompare(`${a.date}T${a.time}`))[0]
               // Deterministic assessment from the stored reading (not AI).
               let badge: { label: string; cls: string } | null = null
-              if (record?.value) {
+              if (record?.lipidPanel) {
+                const a = assessLipids({
+                  totalCholesterol: record.lipidPanel.totalCholesterol,
+                  ldl: record.lipidPanel.ldl,
+                  hdl: record.lipidPanel.hdl,
+                  triglycerides: record.lipidPanel.triglycerides,
+                  nonHdl: record.lipidPanel.nonHdl,
+                  fasting: record.lipidPanel.fasting,
+                  professionalLdlTarget: profile.professionalLdlTarget ? Number(profile.professionalLdlTarget) : undefined,
+                  sex: profile.sex,
+                })
+                const theme = ({ info: ['Within reference','bg-ocean-50 text-ocean-700'], attention: ['Caution','bg-amber-50 text-amber-800'], warning: ['Needs attention','bg-orange-50 text-orange-800'], urgent: ['Urgent','bg-red-50 text-red-700'] } as Record<string, string[]>)[a.severity]
+                badge = { label: theme[0], cls: theme[1] }
+                lastAssessments[tracker] = {
+                  title: a.title,
+                  assessment: { status: a.status, severity: a.severity, title: a.title, explanation: a.explanation, nextSteps: a.nextSteps, urgent: a.urgent, source: a.source },
+                }
+              } else if (record?.value) {
                 const a = tracker === 'glucose'
                   ? assessGlucose({ mmolL: Number(record.value), context: /fast/i.test(record.context ?? '') ? 'fasting' : /after/i.test(record.context ?? '') ? 'after-meal' : /before/i.test(record.context ?? '') ? 'before-meal' : 'random' })
                   : (() => { const [s,d] = record.value.split('/').map(Number); return assessBloodPressure({ systolic: s, diastolic: d, setting: 'home' }) })()
@@ -304,9 +350,15 @@ export default function DashboardPage() {
                     {meta.label}
                   </p>
                   <p className="mt-1 text-xl font-extrabold text-ink">
-                    {record?.value ?? '—'}
+                    {tracker === 'cholesterol' && record?.lipidPanel
+                      ? (record.lipidPanel.ldl ?? record.lipidPanel.totalCholesterol ?? '—')
+                      : (record?.value ?? '—')}
                   </p>
-                  <p className="text-[11px] font-bold text-ink-soft">{record ? `${record.unit ?? meta.unit} · ${record.date === todayIso ? 'Today' : record.date}` : 'No readings recorded'}</p>
+                  <p className="text-[11px] font-bold text-ink-soft">
+                    {tracker === 'cholesterol' && record?.lipidPanel
+                      ? `LDL${record.lipidPanel.ldl != null ? '' : '/TC'} ${record.unit ?? 'mmol/L'} · TC ${record.lipidPanel.totalCholesterol ?? '—'} · HDL ${record.lipidPanel.hdl ?? '—'} · TG ${record.lipidPanel.triglycerides ?? '—'} · ${record.date === todayIso ? 'Today' : record.date}`
+                      : record ? `${record.unit ?? meta.unit} · ${record.date === todayIso ? 'Today' : record.date}` : 'No readings recorded'}
+                  </p>
                   {badge && (
                     <span className={`mt-1.5 inline-block rounded-full px-2 py-0.5 text-[10px] font-extrabold ${badge.cls}`} role="status">
                       {badge.label}
@@ -346,11 +398,29 @@ export default function DashboardPage() {
                 )}
               </div>
             </div>
-            <div className="mt-3 grid grid-cols-3 gap-2 rounded-2xl bg-ocean-50 py-3">
-              <NutrientColumn label="Carbs (g)" value={totals.carbs} />
-              <NutrientColumn label="Total sugar (g)" value={totals.sugar} />
-              <NutrientColumn label="Sodium (mg)" value={totals.sodium} />
+            <div className={`mt-3 grid gap-2 rounded-2xl bg-ocean-50 py-3 ${profile.conditions.includes('cholesterol') ? 'grid-cols-3' : 'grid-cols-3'}`}>
+              {profile.conditions.includes('cholesterol') ? (
+                <>
+                  <NutrientColumn label="Sat. fat (g)" value={totals.satfat} />
+                  <NutrientColumn label="Fibre (g)" value={totals.fibre} />
+                  <NutrientColumn label="Total fat (g)" value={totals.fat} />
+                  <NutrientColumn label="Carbs (g)" value={totals.carbs} />
+                  <NutrientColumn label="Total sugar (g)" value={totals.sugar} />
+                  <NutrientColumn label="Sodium (mg)" value={totals.sodium} />
+                </>
+              ) : (
+                <>
+                  <NutrientColumn label="Carbs (g)" value={totals.carbs} />
+                  <NutrientColumn label="Total sugar (g)" value={totals.sugar} />
+                  <NutrientColumn label="Sodium (mg)" value={totals.sodium} />
+                </>
+              )}
             </div>
+            {profile.conditions.includes('cholesterol') && (
+              <p className="mt-2 text-[11px] font-bold text-ink-soft">
+                Prioritised for high cholesterol: saturated fat and fibre matter most for lipid health.
+              </p>
+            )}
             <p className="mt-2 text-[11px] font-bold text-ink-soft">
               {energyIncomplete ? 'Known contributions only — some meal values are missing. ' : ''}Estimated from food reference data — not a measurement.
             </p>

@@ -16,6 +16,7 @@ export interface TrackerMeta {
 export const trackerMeta: Record<TrackerId, TrackerMeta> = {
   glucose: { label: 'Blood glucose', unit: 'mmol/L', icon: 'droplet' },
   bloodPressure: { label: 'Blood pressure', unit: 'mmHg', icon: 'heart' },
+  cholesterol: { label: 'Cholesterol / lipid panel', unit: 'mmol/L', icon: 'testtube' },
   medication: { label: 'Medication intake', unit: 'doses', icon: 'pill' },
   meals: { label: 'Daily meals', unit: 'logged', icon: 'utensils' },
   sleep: { label: 'Sleep duration', unit: 'hrs', icon: 'moon' },

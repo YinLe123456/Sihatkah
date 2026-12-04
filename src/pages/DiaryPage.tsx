@@ -18,6 +18,7 @@ import {
   Trash2,
   Utensils,
   Eye,
+  TestTube2,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { Link } from 'react-router-dom'
@@ -90,6 +91,7 @@ function AlertCard({ title, body }: { title: string; body: string }) {
 const categoryIcons: Record<RecordCategory, LucideIcon> = {
   glucose: Droplet,
   bloodPressure: HeartPulse,
+  cholesterol: TestTube2,
   medication: Pill,
   meal: Utensils,
   sleep: Moon,
@@ -111,6 +113,7 @@ const specificFilters = [
   { id: 'all', label: 'Everything' },
   { id: 'glucose', label: 'Blood glucose' },
   { id: 'bloodPressure', label: 'Blood pressure' },
+  { id: 'cholesterol', label: 'Cholesterol' },
   { id: 'sleep', label: 'Sleep' },
   { id: 'weight', label: 'Weight' },
   { id: 'activity', label: 'Exercise' },
@@ -822,6 +825,19 @@ export default function DiaryPage() {
                                   Nutrition information unavailable
                                 </p>
                               )}
+                              {/* Lipid panel summary: cholesterol records only. */}
+                              {record.category === 'cholesterol' && record.lipidPanel && (() => {
+                                const p = record.lipidPanel
+                                const fmt = (v: number | null | undefined) => (v == null ? '—' : String(Math.round(v * 100) / 100))
+                                return (
+                                  <p className="mt-1 break-words text-xs font-bold text-ink">
+                                    TC {fmt(p.totalCholesterol)} · LDL {fmt(p.ldl)} · HDL {fmt(p.hdl)} · TG {fmt(p.triglycerides)}
+                                    {p.nonHdl != null && ` · non-HDL ${fmt(p.nonHdl)}`} mmol/L
+                                    {p.fasting === 'fasting' && ' · fasting'}
+                                    {p.fasting === 'non-fasting' && ' · non-fasting'}
+                                  </p>
+                                )
+                              })()}
                               <span className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-ocean-50 px-2 py-0.5 text-[11px] font-bold text-ocean-600">
                                 {record.method === 'voice'
                                   ? 'Voice Recording'
@@ -836,6 +852,19 @@ export default function DiaryPage() {
                                   Nutrition information unavailable
                                 </p>
                               )}
+                              {/* Lipid panel summary: cholesterol records only. */}
+                              {record.category === 'cholesterol' && record.lipidPanel && (() => {
+                                const p = record.lipidPanel
+                                const fmt = (v: number | null | undefined) => (v == null ? '—' : String(Math.round(v * 100) / 100))
+                                return (
+                                  <p className="mt-1 break-words text-xs font-bold text-ink">
+                                    TC {fmt(p.totalCholesterol)} · LDL {fmt(p.ldl)} · HDL {fmt(p.hdl)} · TG {fmt(p.triglycerides)}
+                                    {p.nonHdl != null && ` · non-HDL ${fmt(p.nonHdl)}`} mmol/L
+                                    {p.fasting === 'fasting' && ' · fasting'}
+                                    {p.fasting === 'non-fasting' && ' · non-fasting'}
+                                  </p>
+                                )
+                              })()}
                               <span className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-ocean-50 px-2 py-0.5 text-[11px] font-bold text-ocean-600">
                                 {record.method === 'voice'
                                   ? 'Voice'

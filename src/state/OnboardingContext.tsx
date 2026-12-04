@@ -9,6 +9,7 @@ export type ConditionId = (typeof CONDITION_IDS)[number]
 export const TRACKER_IDS = [
   'glucose',
   'bloodPressure',
+  'cholesterol',
   'medication',
   'meals',
   'sleep',
@@ -38,6 +39,10 @@ export interface OnboardingProfile {
   energyEstimationOptIn?: boolean
   targetMode?: 'estimated' | 'professional' | 'none'
   professionalKcal?: string
+  /** Optional LDL target (mmol/L) set by the user's healthcare professional.
+   *  Cholesterol treatment targets depend on cardiovascular risk, so only a
+   *  professional value is stored — Sihatkah never derives one. */
+  professionalLdlTarget?: string
   recordingMethod?: 'voice' | 'manual' | 'ai'
   nutritionAlerts?: boolean
   mealReminders?: { breakfast: string; lunch: string; dinner: string }
@@ -62,6 +67,7 @@ export const initialProfile: OnboardingProfile = {
   energyEstimationOptIn: false,
   targetMode: 'none',
   professionalKcal: '',
+  professionalLdlTarget: '',
   recordingMethod: 'voice',
   nutritionAlerts: true,
   mealReminders: { breakfast: '07:30', lunch: '12:30', dinner: '19:00' },
@@ -77,6 +83,7 @@ export function suggestedTrackers(conditions: ConditionId[]): TrackerId[] {
   const suggested = new Set<TrackerId>()
   if (conditions.includes('diabetes')) suggested.add('glucose')
   if (conditions.includes('hypertension')) suggested.add('bloodPressure')
+  if (conditions.includes('cholesterol')) suggested.add('cholesterol')
   if (conditions.length > 0) {
     suggested.add('medication')
     suggested.add('symptoms')

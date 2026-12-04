@@ -6,6 +6,7 @@ import { useAuth } from './AuthContext'
 export type RecordCategory =
   | 'glucose'
   | 'bloodPressure'
+  | 'cholesterol'
   | 'medication'
   | 'meal'
   | 'sleep'
@@ -14,9 +15,54 @@ export type RecordCategory =
   | 'symptoms'
   | 'note'
 
+/** One lipid panel test result. All concentrations in mmol/L; convert to
+ *  mg/dL only at display time (see lipidToMgDl). */
+export interface LipidPanel {
+  totalCholesterol?: number | null
+  ldl?: number | null
+  hdl?: number | null
+  triglycerides?: number | null
+  /** Derived as totalCholesterol − hdl when both are present. */
+  nonHdl?: number | null
+  /** 'fasting' | 'non-fasting' | 'unknown' */
+  fasting?: 'fasting' | 'non-fasting' | 'unknown'
+  /** Lab's printed reference ranges, captured verbatim from the report. */
+  labRanges?: string
+  notes?: string
+  /** True when the panel came from a lab report photo (method: 'ai'). */
+  extractedFromReport?: boolean
+}
+
+const MMOL_PER_MGDL_CHOL = 0.02586 // total cholesterol, LDL, HDL, non-HDL
+const MMOL_PER_MGDL_TG = 0.01129 // triglycerides
+
+/** Convert a cholesterol-type concentration mmol/L → mg/dL (rounded 1dp). */
+export function lipidToMgDl(value: number, kind: 'cholesterol' | 'triglycerides'): number {
+  const factor = kind === 'triglycerides' ? 1 / MMOL_PER_MGDL_TG : 1 / MMOL_PER_MGDL_CHOL
+  return Math.round(value * factor * 10) / 10
+}
+
+/** Convert a cholesterol-type concentration mg/dL → mmol/L (rounded 2dp). */
+export function lipidToMmol(value: number, kind: 'cholesterol' | 'triglycerides'): number {
+  const factor = kind === 'triglycerides' ? MMOL_PER_MGDL_TG : MMOL_PER_MGDL_CHOL
+  return Math.round(value * factor * 100) / 100
+}
+
+/** Derive non-HDL = total cholesterol − HDL (null unless both present). */
+export function deriveNonHdl(panel: LipidPanel): number | null {
+  const tc = panel.totalCholesterol
+  const hdl = panel.hdl
+  if (tc == null || hdl == null) return null
+  return Math.round((tc - hdl) * 100) / 100
+}
+
 export interface MealNutrition {
   kcal: number | null
   satfat?: number | null
+  /** Dietary trans fat (g) — from verified reference data when available. */
+  transfat?: number | null
+  /** Dietary cholesterol (mg) — food content, NOT a blood measurement. */
+  dietaryCholesterol?: number | null
   reliable?: boolean
   partial?: boolean
   sources?: string[]
@@ -53,8 +99,10 @@ export interface DiaryRecord {
   description: string
   context?: string
   method: 'voice' | 'manual' | 'ai'
-  /** Estimated nutrition for meal records. */
+  /** Estimated nutrition for meal records; lipid panel JSON for cholesterol. */
   nutrition?: MealNutrition
+  /** Structured lipid panel for cholesterol records. */
+  lipidPanel?: LipidPanel
 }
 
 export const categoryMeta: Record<
@@ -63,6 +111,7 @@ export const categoryMeta: Record<
 > = {
   glucose: { label: 'Blood glucose', group: 'health' },
   bloodPressure: { label: 'Blood pressure', group: 'health' },
+  cholesterol: { label: 'Cholesterol / Lipid profile', group: 'health' },
   medication: { label: 'Medication', group: 'medication' },
   meal: { label: 'Food & drinks', group: 'food' },
   sleep: { label: 'Sleep', group: 'lifestyle' },
@@ -115,6 +164,10 @@ export function RecordsProvider({ children }: { children: ReactNode }) {
           context: r.context ?? undefined,
           method: r.method,
           nutrition: r.nutrition ?? undefined,
+          lipidPanel:
+            r.category === 'cholesterol' && r.nutrition && typeof r.nutrition === 'object'
+              ? (r.nutrition as unknown as LipidPanel)
+              : undefined,
         }))
         setRecords(rows)
       })
@@ -129,11 +182,17 @@ export function RecordsProvider({ children }: { children: ReactNode }) {
       addRecord: async (record) => {
         if (!userId) return false
         const id = crypto.randomUUID()
+        // Cholesterol records store the lipid panel as the nutrition jsonb
+        // (no schema change needed); meal records keep meal nutrition there.
+        const nutritionJson =
+          record.category === 'cholesterol'
+            ? record.lipidPanel ?? null
+            : record.nutrition ?? null
         const { error } = await supabase.from('health_records').insert({
           id, user_id:userId, category:record.category, title:record.title,
           recorded_date:record.date, recorded_time:record.time, value:record.value ?? null,
           unit:record.unit ?? null, description:record.description, context:record.context ?? null,
-          method:record.method, nutrition:record.nutrition ?? null,
+          method:record.method, nutrition:nutritionJson,
         })
         if (error) { console.error('[records] insert failed:',error.message); return false }
         setRecords(prev=>[{...record,id},...prev])
@@ -154,7 +213,10 @@ export function RecordsProvider({ children }: { children: ReactNode }) {
             description: patch.description,
             context: patch.context,
             method: patch.method,
-            nutrition: patch.nutrition,
+            nutrition:
+              (patch.category ?? (patch.lipidPanel ? 'cholesterol' : undefined)) === 'cholesterol'
+                ? patch.lipidPanel ?? patch.nutrition
+                : patch.nutrition,
           })
           .eq('id', id)
           .eq('user_id', userId)

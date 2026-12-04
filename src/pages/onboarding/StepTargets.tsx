@@ -128,6 +128,24 @@ export default function StepTargets() {
         />
       )}
 
+      {profile.conditions.includes('cholesterol') && (
+        <div className="rounded-card bg-peach-50 p-4">
+          <TextInput
+            label="LDL target from your doctor (mmol/L) — optional"
+            type="number"
+            inputMode="decimal"
+            placeholder="e.g. 2.6"
+            value={profile.professionalLdlTarget ?? ''}
+            onChange={(e) => update({ professionalLdlTarget: e.target.value })}
+          />
+          <p className="mt-2 text-xs leading-snug text-ink-soft">
+            Cholesterol treatment targets depend on your cardiovascular risk, so only enter a
+            target your healthcare professional has set for you. Sihatkah uses it to track LDL
+            against your goal — it never derives or recommends one.
+          </p>
+        </div>
+      )}
+
       {/* Estimated energy card */}
       {energy && profile.targetMode !== 'none' && (
         <div className="rounded-card bg-peach-50 p-5 text-center">

@@ -5,7 +5,7 @@ import { useOnboarding } from './OnboardingContext'
 import { useAuth } from './AuthContext'
 import { useRecords } from './RecordsContext'
 import { useMedication } from './MedicationContext'
-import { assessGlucose, assessBloodPressure, isRepeatedElevation } from '../services/healthAssessment'
+import { assessGlucose, assessBloodPressure, assessLipids, isRepeatedElevation } from '../services/healthAssessment'
 
 export type NotificationKind = 'nutrition' | 'medication' | 'routine'
 
@@ -146,6 +146,22 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
           linkTo: '/food-diary',
         })
       }
+      // Saturated fat awareness for high-cholesterol users (satfat target is
+      // a general WHO/MOH reference — always available when configured).
+      const satfatTarget = targets.find((t) => t.key === 'satfat')?.value ?? null
+      const satfatSum = todayMeals.reduce((sum, r) => sum + (r.nutrition?.satfat ?? 0), 0)
+      if (profile.conditions.includes('cholesterol') && satfatTarget && satfatSum > satfatTarget) {
+        push({
+          id: `nutrition-satfat-exceeded-${today}`,
+          kind: 'nutrition',
+          title: 'Saturated fat above your reference',
+          body: `Estimated ${Math.round(satfatSum)} g vs the ${satfatTarget} g reference. Limiting saturated fat supports healthy cholesterol — general guidance, not medical advice.`,
+          date: today,
+          time: nowTime,
+          read: false,
+          linkTo: '/food-diary',
+        })
+      }
       const sugarTarget = targets.find(t => t.key === 'sugar' && ['user-defined','professional'].includes(t.source))?.value
       const sugarKnown = todayMeals.length > 0 && records.filter(r=>r.date===today && r.category==='meal').every(r=>r.nutrition?.sugar != null && (r.method!=='ai' || r.nutrition.reliable===true))
       if (sugarTarget && sugarKnown) {
@@ -157,11 +173,26 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     // Health measurement assessments (deterministic, from saved vitals).
     // Deduplicated by the record's id so refreshes never duplicate alerts.
     const vitalRecords = records
-      .filter((r) => (r.category === 'glucose' || r.category === 'bloodPressure') && r.value)
+      .filter((r) => (r.category === 'glucose' || r.category === 'bloodPressure' || r.category === 'cholesterol') && (r.value || r.lipidPanel))
       .sort((a, b) => `${b.date}T${b.time}`.localeCompare(`${a.date}T${a.time}`))
       .slice(0, 10)
     const assessments = vitalRecords.map((r) => {
       try {
+        if (r.category === 'cholesterol') {
+          const p = r.lipidPanel
+          if (!p) return null
+          return { record: r, result: assessLipids({
+            totalCholesterol: p.totalCholesterol,
+            ldl: p.ldl,
+            hdl: p.hdl,
+            triglycerides: p.triglycerides,
+            nonHdl: p.nonHdl,
+            fasting: p.fasting,
+            professionalLdlTarget: profile.professionalLdlTarget ? Number(profile.professionalLdlTarget) : undefined,
+            sex: profile.sex,
+            labRanges: p.labRanges,
+          }) }
+        }
         if (r.category === 'glucose') {
           const mmol = Number(r.value)
           if (!Number.isFinite(mmol)) return null
@@ -178,17 +209,57 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     for (const a of assessments) {
       const sev = a.result.severity
       if (sev === 'info') continue // normal readings do not notify
-      const kind = a.record.category === 'glucose' ? 'glucose' : 'blood pressure'
+      const kind = a.record.category === 'glucose' ? 'glucose' : a.record.category === 'cholesterol' ? 'lipid panel' : 'blood pressure'
       push({
         id: `vital-${a.record.id}-${a.result.status}`,
-        kind: a.record.category === 'glucose' ? 'nutrition' : 'medication',
+        kind: a.record.category === 'medication' ? 'medication' : 'nutrition',
         title: a.result.title,
-        body: `${kind.charAt(0).toUpperCase() + kind.slice(1)} reading from ${a.record.date} ${a.record.time}: ${a.result.explanation}`,
+        body: `${kind.charAt(0).toUpperCase() + kind.slice(1)} result from ${a.record.date}: ${a.result.explanation}`,
         date: a.record.date,
         time: a.record.time,
         read: false,
         linkTo: '/diary',
       })
+    }
+    const lipidAssessments = assessments.filter((a) => a.record.category === 'cholesterol').map((a) => a.result)
+    if (isRepeatedElevation(lipidAssessments, 'cholesterol')) {
+      push({
+        id: `vital-lipids-repeated-` + today,
+        kind: 'nutrition',
+        title: 'Repeated elevated lipid results',
+        body: 'Several recent lipid results are above the general reference. Consider discussing the pattern with your healthcare professional.',
+        date: today,
+        time: nowTime,
+        read: false,
+        linkTo: '/diary',
+      })
+    }
+    // Periodic blood test reminder: no lipid panel in the last 3 months for
+    // users tracking cholesterol (deduped per day).
+    if (profile.conditions.includes('cholesterol')) {
+      const lastLipid = records
+        .filter((r) => r.category === 'cholesterol' && r.lipidPanel)
+        .sort((a, b) => `${b.date}T${b.time}`.localeCompare(`${a.date}T${a.time}`))[0]
+      const lastDate = lastLipid?.date
+      const threeMonthsAgo = (() => {
+        const d = new Date()
+        d.setMonth(d.getMonth() - 3)
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+      })()
+      if (!lastDate || lastDate < threeMonthsAgo) {
+        push({
+          id: `lipid-reminder-${today}`,
+          kind: 'nutrition',
+          title: 'Time for a cholesterol check?',
+          body: lastDate
+            ? `Your last lipid panel was recorded on ${lastDate}. Periodic blood tests help track cholesterol over time — ask your healthcare professional how often yours should be.`
+            : 'No lipid panel recorded yet. A periodic blood test tracks LDL, HDL, total cholesterol and triglycerides over time.',
+          date: today,
+          time: nowTime,
+          read: false,
+          linkTo: '/diary',
+        })
+      }
     }
     if (isRepeatedElevation(glucoseAssessments, 'glucose')) {
       push({

@@ -24,6 +24,7 @@
 export type MeasurementKind =
   | 'glucose'
   | 'bloodPressure'
+  | 'cholesterol'
   | 'heartRate'
   | 'weight'
   | 'temperature'
@@ -483,4 +484,141 @@ export function assessHeartRate(input: HeartRateInput): AssessmentResult {
 export function isRepeatedElevation(recent: AssessmentResult[], kind: MeasurementKind): boolean {
   const same = recent.filter((r) => r.kind === kind)
   return same.length >= 2 && same.every((r) => r.severity === 'attention' || r.severity === 'warning' || r.severity === 'urgent')
+}
+
+/* -------------------------------------------------------------------------- */
+/* Cholesterol / lipid panel — MOH Malaysia CPG Management of Dyslipidaemia    */
+/* -------------------------------------------------------------------------- */
+
+export interface LipidPanelInput {
+  /** All concentrations in mmol/L. */
+  totalCholesterol?: number | null
+  ldl?: number | null
+  hdl?: number | null
+  triglycerides?: number | null
+  nonHdl?: number | null
+  /** 'fasting' | 'non-fasting' | 'unknown' */
+  fasting?: 'fasting' | 'non-fasting' | 'unknown'
+  /** Optional LDL target set by the user's healthcare professional (mmol/L).
+   *  Cholesterol treatment targets depend on individual cardiovascular risk,
+   *  so this is always optional and only the professional can set it. */
+  professionalLdlTarget?: number | null
+  /** Sex for the HDL low threshold (HDL <1.0 men / <1.3 women). */
+  sex?: 'male' | 'female' | 'other' | undefined
+  /** The lab report's own printed reference ranges (verbatim, optional). */
+  labRanges?: string
+}
+
+/**
+ * Classify a lipid panel using the MOH Malaysia CPG Management of
+ * Dyslipidaemia general adult references. This is NOT a diagnosis: a single
+ * laboratory result is interpreted against general reference ranges, and any
+ * treatment decision belongs to a healthcare professional. When the user's
+ * professional has set a personal LDL target, that target is used for the LDL
+ * status instead of the general optimal range.
+ */
+export function assessLipids(input: LipidPanelInput): AssessmentResult {
+  const source =
+    'MOH Malaysia CPG Management of Dyslipidaemia — general adult reference ranges'
+  const fmt = (v: number | null | undefined) => (v == null ? '—' : String(Math.round(v * 100) / 100))
+  const anyValue =
+    [input.totalCholesterol, input.ldl, input.hdl, input.triglycerides].some(
+      (v) => typeof v === 'number' && Number.isFinite(v) && v > 0,
+    )
+  if (!anyValue) {
+    return {
+      kind: 'cholesterol', status: 'insufficient-data', severity: 'info',
+      title: 'Lipid results not captured',
+      explanation: 'No lipid values were captured from the report or entry.',
+      nextSteps: ['Enter at least one lipid value, or re-upload a clearer photo of the report.'],
+      urgent: false, source,
+    }
+  }
+
+  const { totalCholesterol: tc, ldl, hdl, triglycerides: tg } = input
+  const nonHdl =
+    input.nonHdl ??
+    (tc != null && hdl != null ? Math.round((tc - hdl) * 100) / 100 : null)
+  const fasting = input.fasting ?? 'unknown'
+
+  // Per-metric classification (informational, general adult references).
+  const flags: { key: string; severity: Severity; note: string }[] = []
+
+  // LDL: the primary treatment focus. A professional target overrides the
+  // general optimal range when provided.
+  if (ldl != null && ldl > 0) {
+    const target = input.professionalLdlTarget
+    if (target != null && target > 0) {
+      if (ldl <= target) flags.push({ key: 'ldl-at-target', severity: 'info', note: `LDL ${fmt(ldl)} is at or below your professional-set target of ${fmt(target)} mmol/L.` })
+      else flags.push({ key: 'ldl-above-target', severity: 'attention', note: `LDL ${fmt(ldl)} is above your professional-set target of ${fmt(target)} mmol/L.` })
+    } else if (ldl < 2.6) flags.push({ key: 'ldl-optimal', severity: 'info', note: `LDL ${fmt(ldl)} mmol/L is in the optimal range (below 2.6).` })
+    else if (ldl < 3.4) flags.push({ key: 'ldl-near-optimal', severity: 'info', note: `LDL ${fmt(ldl)} mmol/L is near optimal (2.6–3.3).` })
+    else if (ldl < 4.1) flags.push({ key: 'ldl-borderline', severity: 'attention', note: `LDL ${fmt(ldl)} mmol/L is borderline high (3.4–4.0).` })
+    else flags.push({ key: 'ldl-high', severity: 'warning', note: `LDL ${fmt(ldl)} mmol/L is above the general reference (4.1+).` })
+  }
+
+  if (tc != null && tc > 0) {
+    if (tc < 5.2) flags.push({ key: 'tc-desirable', severity: 'info', note: `Total cholesterol ${fmt(tc)} mmol/L is desirable (below 5.2).` })
+    else flags.push({ key: 'tc-elevated', severity: 'attention', note: `Total cholesterol ${fmt(tc)} mmol/L is above the desirable level (5.2).` })
+  }
+
+  if (hdl != null && hdl > 0) {
+    const hdlLow = input.sex === 'female' ? 1.3 : 1.0
+    if (hdl >= hdlLow) flags.push({ key: 'hdl-healthy', severity: 'info', note: `HDL ${fmt(hdl)} mmol/L is in the healthy range.` })
+    else flags.push({ key: 'hdl-low', severity: 'attention', note: `HDL ${fmt(hdl)} mmol/L is below the general reference (${hdlLow}).` })
+  }
+
+  if (tg != null && tg > 0) {
+    if (tg < 1.7) flags.push({ key: 'tg-normal', severity: 'info', note: `Triglycerides ${fmt(tg)} mmol/L are in the normal range (below 1.7).` })
+    else if (tg < 2.3) flags.push({ key: 'tg-borderline', severity: 'attention', note: `Triglycerides ${fmt(tg)} mmol/L are borderline high (1.7–2.2).` })
+    else flags.push({ key: 'tg-high', severity: 'warning', note: `Triglycerides ${fmt(tg)} mmol/L are above the general reference (2.3+).` })
+  }
+
+  if (nonHdl != null && nonHdl > 0 && tc != null && tc >= 5.2) {
+    flags.push({ key: 'nonhdl-elevated', severity: 'attention', note: `Non-HDL cholesterol ${fmt(nonHdl)} mmol/L is above the desirable level (3.4).` })
+  }
+
+  const worst: Severity = flags.some((f) => f.severity === 'warning')
+    ? 'warning'
+    : flags.some((f) => f.severity === 'attention')
+      ? 'attention'
+      : 'info'
+  const explanationBits = flags.map((f) => f.note)
+  if (input.labRanges) {
+    explanationBits.push(`Laboratory reference ranges printed on the report: ${input.labRanges}.`)
+  }
+  if (fasting !== 'unknown') {
+    explanationBits.push(
+      fasting === 'fasting'
+        ? 'Recorded as a fasting test.'
+        : 'Recorded as a non-fasting test — triglyceride interpretation can differ slightly.',
+    )
+  }
+  explanationBits.push(
+    'These are general reference ranges, not a diagnosis. Cholesterol treatment targets depend on individual cardiovascular risk — discuss results and any targets with your healthcare professional.',
+  )
+
+  return {
+    kind: 'cholesterol',
+    status: worst === 'info' ? 'lipid-desirable' : flags.find((f) => f.severity === worst)!.key,
+    severity: worst,
+    title:
+      worst === 'info'
+        ? 'Lipid panel — within general reference ranges'
+        : 'Lipid panel — some values above general references',
+    explanation: explanationBits.join(' '),
+    nextSteps: [
+      'Keep your follow-up appointments and discuss this result with your healthcare professional.',
+      'If your doctor has set a personal LDL target, add it in your nutrition preferences so Sihatkah tracks against it.',
+      'Nutrition habits that support healthy cholesterol: limiting saturated fat and choosing fibre-rich foods.',
+    ],
+    urgent: false,
+    source,
+    meta: {
+      totalCholesterol: tc ?? null, ldl: ldl ?? null, hdl: hdl ?? null,
+      triglycerides: tg ?? null, nonHdl, fasting,
+      professionalLdlTarget: input.professionalLdlTarget ?? null,
+      flags: flags.map((f) => ({ key: f.key, severity: f.severity })),
+    },
+  }
 }

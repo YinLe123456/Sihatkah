@@ -1,7 +1,7 @@
 import { supabase, isDemoMode as isDemo } from '../lib/supabase'
 
 export interface VoiceRecord {
-  category: 'glucose' | 'bloodPressure' | 'weight' | 'temperature' | 'meal' | 'medication' | 'symptoms' | 'activity' | 'note'
+  category: 'glucose' | 'bloodPressure' | 'cholesterol' | 'weight' | 'temperature' | 'meal' | 'medication' | 'symptoms' | 'activity' | 'note'
   value: string | null
   unit: string | null
   title: string

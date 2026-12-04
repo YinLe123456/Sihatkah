@@ -1,6 +1,6 @@
 import {
-  Activity,
   ClipboardList,
+  TestTube2,
   Droplet,
   Footprints,
   HeartPulse,
@@ -37,8 +37,8 @@ export const conditionOptions: ConditionOption[] = [
   {
     id: 'cholesterol',
     label: 'High cholesterol',
-    description: 'Keep general notes and record results.',
-    icon: Activity,
+    description: 'Track lipid panels (LDL, HDL, total cholesterol, triglycerides) and saturated fat.',
+    icon: TestTube2,
   },
   {
     id: 'other',
@@ -63,6 +63,7 @@ export interface TrackerOption {
 export const trackerOptions: TrackerOption[] = [
   { id: 'glucose', label: 'Blood glucose', icon: Droplet },
   { id: 'bloodPressure', label: 'Blood pressure', icon: HeartPulse },
+  { id: 'cholesterol', label: 'Cholesterol / lipid panel', icon: TestTube2 },
   { id: 'medication', label: 'Medication intake', icon: Pill },
   { id: 'meals', label: 'Daily meals', icon: Utensils },
   { id: 'sleep', label: 'Sleep duration', icon: Moon },

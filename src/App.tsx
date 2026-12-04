@@ -67,9 +67,16 @@ function GlobalRecordLayer({ activePath }: { activePath: string }) {
       context: draft.context,
       time: draft.time,
       method: draft.method,
-      nutrition: draft.assessment
-        ? { ...(draft.nutrition ?? {}), assessment: draft.assessment } as typeof draft.nutrition
-        : draft.nutrition,
+      // Cholesterol records carry the structured lipid panel; the assessment
+      // for cholesterol is derived from it in RecordsContext/Insights.
+      lipidPanel: draft.category === 'cholesterol' ? draft.lipidPanel : undefined,
+      nutrition: draft.category === 'cholesterol'
+        ? (draft.lipidPanel && draft.assessment
+            ? ({ ...draft.lipidPanel, assessment: draft.assessment } as unknown as typeof draft.nutrition)
+            : draft.nutrition)
+        : draft.assessment
+          ? { ...(draft.nutrition ?? {}), assessment: draft.assessment } as typeof draft.nutrition
+          : draft.nutrition,
     })
     setToast(ok ? `${draft.title} saved successfully.` : 'Record could not be saved. Please retry.')
     window.setTimeout(() => setToast(null), 3200)
