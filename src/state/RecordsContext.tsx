@@ -103,7 +103,7 @@ export function RecordsProvider({ children }: { children: ReactNode }) {
       .then(({ data, error }) => {
         if (cancelled) return
         if (error) { console.error('[records] load failed:', error.message); return }
-        const rows: DiaryRecord[] = (data ?? []).map((r: any) => ({
+        const rows: DiaryRecord[] = (data ?? []).map((r) => ({
           id: r.id,
           date: r.recorded_date,
           time: r.recorded_time.slice(0, 5),

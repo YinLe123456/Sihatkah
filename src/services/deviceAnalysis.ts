@@ -52,13 +52,11 @@ export async function analyseDeviceImage(
   const token = sessionData.session?.access_token
   if (!token) throw new Error('Please sign in again before scanning a device.')
 
-  // Frontend-only snapshot: no Edge Functions are deployed. Return a neutral
-  // placeholder so the scan UI flow stays demonstrable; manual entry remains
-  // the way to input real readings.
+  // Demo mode: the scan UI stays demonstrable; manual entry inputs readings.
   if (isDemo()) {
     return {
       readings: [],
-      display_text: 'Device analysis is not available in this demo. Please enter the reading manually.',
+      display_text: 'Device analysis is not available in demo mode. Please enter the reading manually.',
       readable: false,
       model: 'demo',
     }

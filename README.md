@@ -7,11 +7,12 @@ medication schedules, daily routines and more.
 
 ## Repository layout
 
-| Branch / path | Contents |
+| Path | Contents |
 |---|---|
-| `main` · `src/` | Complete frontend: all UI pages, components, navigation, illustrations, responsive layouts and styling |
-| `main` · `supabase/migrations/` | Supabase database schema migrations (tables, row-level security, storage buckets) and user-auth database hooks |
-| `full-app` (branch) | Full working application: real Supabase client integration, Edge Functions and AI integration |
+| `src/` | Complete frontend: all UI pages, components, navigation, illustrations, responsive layouts and styling |
+| `supabase/migrations/` | Supabase database schema migrations (tables, row-level security, storage buckets) and user-auth database hooks |
+| `supabase/functions/` | Supabase Edge Functions: `analyse-food`, `analyse-device`, `transcribe-record`, `generate-health-summary` (AI pipelines with server-side keys) |
+| `full-app` (branch) | Historical snapshot of the same code before it was merged into `main` |
 
 ## User authentication
 
@@ -33,11 +34,24 @@ Authentication is handled with **Supabase Auth** (email + password):
   `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` (publishable key
   only; secret keys stay server-side in Supabase Edge Function secrets).
 
-The `main` branch currently runs the UI against a local in-browser demo mode
-(localStorage mock in `src/lib/supabase.ts`) so it works without a server.
-To connect the real Supabase Auth backend, check out the `full-app` branch's
-`src/lib/supabase.ts` and `src/state/AuthContext.tsx` (identical auth logic,
-real client) and supply the environment variables above.
+## Dual-mode operation (demo vs. real backend)
+
+`src/lib/supabase.ts` picks the backend automatically:
+
+- **Supabase env vars present** (`VITE_SUPABASE_URL` +
+  `VITE_SUPABASE_PUBLISHABLE_KEY`) — the app talks to the live Supabase
+  project: real authentication, database persistence, and AI Edge Functions.
+- **No env vars** — the app runs in demo mode against a localStorage-backed
+  mock (`src/lib/supabase.ts`, `src/lib/supabaseClient.ts`). Any email +
+  password signs into a local demo account. AI-backed flows (food scan,
+  device scan, voice transcription, AI summary) are disabled and direct the
+  user to manual entry instead of producing fabricated data.
+
+To deploy with the real backend: set the two env vars in your hosting
+provider (Vercel/Netlify dashboard) or a local `.env` file, apply the
+migrations in `supabase/migrations/` to your Supabase project, and deploy the
+functions in `supabase/functions/` (`supabase functions deploy`). Publishable
+key only — AI provider keys stay in Edge Function secrets, never in the repo.
 
 ## Running locally
 
@@ -46,16 +60,15 @@ npm install
 npm run dev
 ```
 
-In demo mode, any email and password on the login screen signs you into a
-local demo account — no real account is created.
+Without a `.env` file the app starts in demo mode. In demo mode, any email
+and password on the login screen signs you into a local demo account — no
+real account is created.
 
 ```bash
 npm run build
 ```
 
-## Full application
+## Historical snapshot
 
-The complete implementation — the real Supabase client integration, Edge
-Functions (`analyse-food`, `analyse-device`, `transcribe-record`,
-`generate-health-summary`) and AI integration — lives on the `full-app`
-branch and will be merged into `main` incrementally.
+The `full-app` branch preserves the pre-merge state of the repository (the
+frontend-only demo snapshot and its own backup history) for reference.

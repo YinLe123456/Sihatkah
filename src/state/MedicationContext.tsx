@@ -93,7 +93,7 @@ export function MedicationProvider({ children }: { children: ReactNode }) {
       .from('medications')
       .select('*')
       .eq('user_id', userId)
-      .then(({ data }: { data: any[]; error: { message: string } | null }) => {
+      .then(({ data }) => {
         if (cancelled) return
         const rows: MedicationSchedule[] = (data ?? []).map((m) => ({
           id: m.id,
@@ -118,7 +118,7 @@ export function MedicationProvider({ children }: { children: ReactNode }) {
       .from('medication_intakes')
       .select('*')
       .eq('user_id', userId)
-      .then(({ data }: { data: any[]; error: { message: string } | null }) => {
+      .then(({ data }) => {
         if (cancelled) return
         setIntakes(
           (data ?? []).map((i) => ({

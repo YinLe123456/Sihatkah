@@ -93,12 +93,10 @@ export async function transcribeRecording(
   const token = sessionData.session?.access_token
   if (!token) throw new Error('Please sign in again to use voice recording.')
 
-  // Frontend-only snapshot: transcription runs server-side in the full app.
-  // Here the recording is accepted but transcription is unavailable, so the
-  // user is steered to Manual Entry.
+  // Demo mode: transcription runs server-side in the full deployment.
   if (isDemo()) {
     throw new Error(
-      'Voice transcription is not available in this demo. Please use Manual Entry instead.',
+      'Voice transcription is not available in demo mode. Please use Manual Entry instead.',
     )
   }
 

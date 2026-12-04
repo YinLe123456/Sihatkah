@@ -53,7 +53,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       .from('notification_states')
       .select('alert_key, state')
       .eq('user_id', userId)
-      .then(({ data }: { data: any[]; error: { message: string } | null }) => {
+      .then(({ data }) => {
         if (cancelled || !data) return
         setDismissed(data.filter((r) => r.state === 'dismissed').map((r) => r.alert_key))
         setReadIds(data.filter((r) => r.state === 'read').map((r) => r.alert_key))

@@ -246,13 +246,13 @@ export default function InsightsPage() {
       return
     }
     try {
-      const { supabase } = await import('../lib/supabase')
+      const { supabase, isDemoMode } = await import('../lib/supabase')
       const { data: sessionData } = await supabase.auth.getSession()
       const token = sessionData.session?.access_token
       if (!token) throw new Error('Please sign in again.')
-      // Frontend-only snapshot: the AI summary Edge Function is not deployed,
-      // so the deterministic findings below are used directly as the summary.
-      if (import.meta.env.VITE_SUPABASE_URL === undefined) throw new Error('demo: use findings')
+      // Demo mode (no backend configured): skip the AI call and use the
+      // deterministic findings computed above as the summary.
+      if (isDemoMode() || import.meta.env.VITE_SUPABASE_URL === undefined) throw new Error('demo: use findings')
       const res = await fetch(
         (import.meta.env.VITE_SUPABASE_URL as string) + '/functions/v1/generate-health-summary',
         {

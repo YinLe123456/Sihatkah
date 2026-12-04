@@ -1,15 +1,33 @@
 /**
- * Frontend-only demonstration build.
+ * Supabase entry point with dual-mode operation:
  *
- * This snapshot runs without any backend. The object below mimics the small
- * slice of the Supabase client used by the app (auth + table queries) and is
- * backed by localStorage, so the whole UI works offline with demo data.
+ * 1. Real backend — when VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY
+ *    are set, all auth/database/functions calls go to the live Supabase
+ *    project (publishable key only; secrets stay in Edge Function env).
+ * 2. Demo mode — when no env vars are present (e.g. the open-source snapshot
+ *    running without a backend), the localStorage-backed mock client keeps
+ *    the whole UI working offline with a demo user.
  *
- * The real Supabase integration lives on the `full-app` branch of this
- * repository, together with the Edge Functions and AI services.
+ * `isDemoMode()` lets AI-backed services degrade gracefully (manual entry)
+ * when Edge Functions are unavailable.
  */
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { isSupabaseConfigured, getSupabase } from './supabaseClient'
 
-export const supabase = createMockClient()
+export function isDemoMode(): boolean {
+  return !isSupabaseConfigured
+}
+
+function buildClient(): SupabaseClient {
+  if (!isSupabaseConfigured) return createMockClient() as unknown as SupabaseClient
+  return getSupabase()
+}
+
+export const supabase = buildClient()
+
+/* ------------------------------------------------------------------ */
+/* Demo mock (active only when Supabase is not configured)              */
+/* ------------------------------------------------------------------ */
 
 /* ------------------------------------------------------------------ */
 /* localStorage-backed mock database                                    */
@@ -363,9 +381,4 @@ function createMockClient() {
       },
     },
   }
-}
-
-/** True in this frontend-only snapshot (no backend attached). */
-export function isDemoMode(): boolean {
-  return true
 }
