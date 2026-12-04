@@ -98,6 +98,11 @@ export default function FoodScanPage() {
   const [refining, setRefining] = useState(false)
   const [portion, setPortion] = useState<PortionId>('one')
   const [customMultiplier, setCustomMultiplier] = useState(1)
+  // Food-aware household portion unit (pieces/slices/bowls/cups/tbsp/packets).
+  // Multiplier = units × gramsPerUnit ÷ reference serving grams.
+  const [portionUnit, setPortionUnit] = useState<string>('')
+  const [portionUnitsCount, setPortionUnitsCount] = useState(1)
+  const [portionGrams, setPortionGrams] = useState('')
   const [clarifications, setClarifications] = useState<Record<string, string>>({})
   const [ingredients, setIngredients] = useState<{ name: string; portion: string; grams: string }[]>([])
   const [pickedRefs, setPickedRefs] = useState<Record<string, PickedReference>>({})
@@ -105,6 +110,7 @@ export default function FoodScanPage() {
   const [barcodeMsg, setBarcodeMsg] = useState<string | null>(null)
   const [barcodeLoading, setBarcodeLoading] = useState(false)
   const [packageFraction, setPackageFraction] = useState('')
+  const [packagePieces, setPackagePieces] = useState(1)
   const [newIngredient, setNewIngredient] = useState('')
   const [mealCategory, setMealCategory] = useState<(typeof mealCategories)[number]>('Lunch')
   const [mealName, setMealName] = useState('')
@@ -146,6 +152,34 @@ export default function FoodScanPage() {
         : portion === 'custom'
           ? customMultiplier
           : 1
+
+  // Reference serving grams from the analysis serving label (e.g. "1 plate
+  // (~350 g)") or the ingredient weights — used for unit/weight conversion.
+  const referenceServingGrams = (() => {
+    const m = /(\d+)\s*g/.exec(analysis?.servingLabel ?? '')
+    if (m) return Number(m[1])
+    const total = (ingredients.reduce((sum, i) => sum + (Number(i.grams) || 0), 0))
+    return total > 0 ? total : 0
+  })()
+
+  // Household unit suggestions based on the detected food category/name.
+  const portionUnitOptions: { label: string; grams: number }[] = (() => {
+    const name = (analysis?.foodName ?? '').toLowerCase()
+    const ref = referenceServingGrams || 300
+    const cat = analysis?.foodCategory ?? 'meal'
+    const opt = (label: string, grams: number) => ({ label, grams })
+    if (cat === 'beverage') return [opt('cup', 240), opt('small cup', 180), opt('glass', 300), opt('bottle', 500)]
+    if (cat === 'packaged_snack') return [opt('packet', ref || 60), opt('piece', 15), opt('half packet', Math.round((ref || 60) / 2)), opt('serving', ref || 40)]
+    if (/rice|noodle|laksa|mee|kuey|biryani|porridge/.test(name)) return [opt('bowl', 350), opt('plate', 400), opt('half bowl', 175)]
+    if (/roti|bread|canai|toast|sandwich/.test(name)) return [opt('piece', 100), opt('slice', 40), opt('2 pieces', 200)]
+    if (/egg|telur/.test(name)) return [opt('piece', 55), opt('2 eggs', 110)]
+    if (/cake|dessert|ice cream|pudding/.test(name)) return [opt('slice', 90), opt('scoop', 70), opt('piece', 80)]
+    if (/chocolate|biscuit|chip|cracker|snack/.test(name)) return [opt('piece', 15), opt('small pack', 40), opt('3 pieces', 45)]
+    if (/apple|banana|orange|fruit|pisang|epal/.test(name)) return [opt('piece', 120), opt('half', 60), opt('cup of slices', 150)]
+    if (/soup|laksa|curry/.test(name)) return [opt('bowl', 400), opt('half bowl', 200)]
+    if (/satay|fritter| Nugget|kuih/.test(name)) return [opt('piece', 40), opt('3 pieces', 120), opt('5 pieces', 200)]
+    return [opt('plate', 350), opt('bowl', 300), opt('half portion', 175), opt('serving', ref)]
+  })()
 
   const scaled = analysis ? scaleNutrition(analysis.nutritionPerServing, multiplier) : null
 
@@ -279,7 +313,7 @@ export default function FoodScanPage() {
           ? `${analysis.partial ? 'partial est.' : 'est.'} ${displayKcal} kcal (food references)`
           : 'energy estimate unavailable') +
         (analysis.uncertainty !== 'low' ? ` · uncertainty ${analysis.uncertainty}` : ''),
-      context: `${mealCategory}${mealNotes ? ` · ${mealNotes}` : ''}`,
+      context: `${mealCategory}${mealNotes ? ` · ${mealNotes}` : ''}${packageFraction ? ` · consumed ${packageFraction} of package` : packagePieces !== 1 ? ` · ${packagePieces} piece(s) eaten` : ''}`,
       method: 'ai',
       nutrition: {
         // Partial estimates keep their AVAILABLE per-nutrient values; only
@@ -655,6 +689,10 @@ export default function FoodScanPage() {
             {/* Editable ingredients */}
             <section aria-label="Ingredients" className="rounded-card bg-white p-4 shadow-card">
               <h2 className="text-base font-extrabold text-ink">Ingredients</h2>
+              <p className="mt-0.5 text-xs font-bold text-ink-soft">
+                Adjust each ingredient&apos;s weight, remove or add items — including cooking oil,
+                sauces, sugar and seasonings. Totals recalculate locally.
+              </p>
               <ul className="mt-2 flex flex-col gap-2">
                 {ingredients.map((ing, i) => {
                   // Per-component match indicator: matched / unmatched / error.
@@ -677,7 +715,22 @@ export default function FoodScanPage() {
                       {ing.name}
                       <span className="ml-1 font-semibold text-ink-soft">· {ing.portion}</span>
                     </span>
-                    <label className="ml-auto flex items-center gap-1 text-xs"><input aria-label={`Weight of ${ing.name} in grams`} type="number" min="1" max="4999" value={ing.grams} onChange={e=>setIngredients(prev=>prev.map((x,j)=>j===i?{...x,grams:e.target.value,portion:e.target.value ? `${e.target.value} g` : 'unknown'}:x))} className="w-20 rounded-lg bg-white p-2" placeholder="?"/>g</label>
+                    <div className="ml-auto flex items-center gap-1 text-xs">
+                      <button
+                        type="button"
+                        aria-label={`Decrease ${ing.name} weight`}
+                        onClick={() => setIngredients(prev => prev.map((x, j) => j === i ? { ...x, grams: String(Math.max(0, (Number(x.grams) || 0) - 10)) } : x))}
+                        className="flex h-7 w-7 items-center justify-center rounded-full bg-white font-extrabold text-ocean-600 shadow-card"
+                      >&minus;</button>
+                      <input aria-label={`Weight of ${ing.name} in grams`} type="number" min="0" max="4999" value={ing.grams} onChange={e=>setIngredients(prev=>prev.map((x,j)=>j===i?{...x,grams:e.target.value,portion:e.target.value ? `${e.target.value} g` : 'unknown'}:x))} className="w-20 rounded-lg bg-white p-2 text-center" placeholder="?"/>
+                      <button
+                        type="button"
+                        aria-label={`Increase ${ing.name} weight`}
+                        onClick={() => setIngredients(prev => prev.map((x, j) => j === i ? { ...x, grams: String((Number(x.grams) || 0) + 10) } : x))}
+                        className="flex h-7 w-7 items-center justify-center rounded-full bg-white font-extrabold text-ocean-600 shadow-card"
+                      >+</button>
+                      <span>g</span>
+                    </div>
                     <button
                       type="button"
                       aria-label={`Remove ${ing.name}`}
@@ -844,8 +897,111 @@ export default function FoodScanPage() {
                   </button>
                 </div>
               </div>
+              {/* Household portion units: suggested from the detected food.
+                  Counting units converts to a multiplier using reference
+                  serving weights — no AI call, all local. */}
+              {portionUnitOptions.length > 0 && (
+                <div className="mt-3 rounded-2xl bg-ocean-50 p-3">
+                  <p className="text-xs font-extrabold text-ink-soft">Count by household unit</p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {portionUnitOptions.map((u) => (
+                      <button
+                        key={u.label}
+                        type="button"
+                        onClick={() => { setPortionUnit(u.label); setPortion('custom') }}
+                        aria-pressed={portionUnit === u.label}
+                        className={`min-h-10 rounded-full border-2 px-3 text-xs font-bold transition-colors ${
+                          portionUnit === u.label
+                            ? 'border-ocean-600 bg-ocean-600 text-white'
+                            : 'border-hairline bg-white text-ink'
+                        }`}
+                      >
+                        {u.label}
+                        <span className="ml-1 font-semibold opacity-80">≈{u.grams} g</span>
+                      </button>
+                    ))}
+                  </div>
+                  {portionUnit && (
+                    <div className="mt-2 flex items-center gap-2">
+                      <span className="text-xs font-bold text-ink">How many {portionUnit}?</span>
+                      <button
+                        type="button"
+                        aria-label={`Decrease ${portionUnit} count`}
+                        onClick={() => setPortionUnitsCount((v) => Math.max(0.5, v - 0.5))}
+                        className="flex h-9 w-9 items-center justify-center rounded-full bg-white font-extrabold text-ocean-600 shadow-card"
+                      >
+                        &minus;
+                      </button>
+                      <input
+                        aria-label={`Number of ${portionUnit}`}
+                        type="number"
+                        min="0.5"
+                        step="0.5"
+                        value={portionUnitsCount}
+                        onChange={(e) => setPortionUnitsCount(Math.max(0.5, Number(e.target.value) || 0.5))}
+                        className="w-16 rounded-lg bg-white p-2 text-center text-sm font-bold text-ink"
+                      />
+                      <button
+                        type="button"
+                        aria-label={`Increase ${portionUnit} count`}
+                        onClick={() => setPortionUnitsCount((v) => Math.min(20, v + 0.5))}
+                        className="flex h-9 w-9 items-center justify-center rounded-full bg-white font-extrabold text-ocean-600 shadow-card"
+                      >
+                        <Plus size={16} strokeWidth={2.6} aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const opt = portionUnitOptions.find((u) => u.label === portionUnit)
+                          if (opt) {
+                            const mult = Math.round(((portionUnitsCount * opt.grams) / referenceServingGrams) * 100) / 100
+                            setCustomMultiplier(Math.min(5, Math.max(0.25, mult)))
+                            setPortion('custom')
+                          }
+                        }}
+                        className="ml-auto min-h-9 rounded-xl bg-ocean-600 px-3 text-xs font-bold text-white"
+                      >
+                        Apply
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+              {/* Direct weight entry: grams / millilitres */}
+              <div className="mt-3 flex items-center gap-2">
+                <label className="flex flex-1 items-center gap-1 text-xs font-bold text-ink">
+                  Or enter total weight
+                  <input
+                    aria-label="Total meal weight in grams"
+                    type="number"
+                    min="1"
+                    max="4999"
+                    placeholder="g"
+                    value={portionGrams}
+                    onChange={(e) => setPortionGrams(e.target.value)}
+                    className="w-24 rounded-lg bg-ocean-50 p-2 text-center"
+                  />
+                  g
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const g = Number(portionGrams)
+                    if (Number.isFinite(g) && g > 0 && referenceServingGrams > 0) {
+                      const mult = Math.round((g / referenceServingGrams) * 100) / 100
+                      setCustomMultiplier(Math.min(5, Math.max(0.25, mult)))
+                      setPortion('custom')
+                    }
+                  }}
+                  className="min-h-9 rounded-xl bg-ocean-600 px-3 text-xs font-bold text-white"
+                >
+                  Apply weight
+                </button>
+              </div>
               <p className="mt-2 text-xs font-bold text-ink-soft">
-                Nutritional estimates update with your portion.
+                Nutritional estimates update with your portion — calculated locally, no new AI
+                analysis. Weight from a photo is always an estimate; enter a known weight when you
+                have one.
               </p>
             </section>
 
@@ -854,28 +1010,79 @@ export default function FoodScanPage() {
               <section aria-label="Packaged product consumption" className="rounded-card bg-white p-4 shadow-card">
                 <h2 className="text-base font-extrabold text-ink">How much did you consume?</h2>
                 <p className="mt-0.5 text-xs font-bold text-ink-soft">
-                  Manufacturer values are for {analysis.servingBasis === 'serving' ? 'one serving' : '100 g/ml'} of the package. Enter the fraction you actually ate or drank.
+                  Manufacturer values are for {analysis.servingBasis === 'serving' ? 'one serving' : '100 g/ml'} —
+                  separate from the package size. Choose the fraction you actually ate or the number of pieces;
+                  nutrition recalculates immediately.
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {['1/4', '1/2', '3/4', '1 (whole package)', '2 (whole + extra)'].map((f) => (
+                  {[['1/4', 0.25], ['1/2', 0.5], ['3/4', 0.75], ['1 (whole package)', 1], ['2 (whole + extra)', 2]].map(([label, frac]) => (
                     <button
-                      key={f}
+                      key={String(label)}
                       type="button"
-                      onClick={() => setPackageFraction(f)}
-                      aria-pressed={packageFraction === f}
+                      onClick={() => {
+                        setPackageFraction(String(label))
+                        // Package fraction applies against the whole-package
+                        // weight; manufacturer serving is per-one-serving.
+                        const wholePackageG = analysis.servingGrams ?? referenceServingGrams ?? 0
+                        const perServingG = wholePackageG / (analysis.servingBasis === 'serving' ? Math.max(1, wholePackageG / 40) : 1) || wholePackageG
+                        const servingsEaten = (Number(frac) * wholePackageG) / (perServingG || wholePackageG || 1)
+                        setPortion('custom')
+                        setCustomMultiplier(Math.min(5, Math.max(0.1, Math.round(servingsEaten * 100) / 100)))
+                      }}
+                      aria-pressed={packageFraction === label}
                       className={`min-h-11 rounded-2xl border-2 px-3 text-sm font-bold transition-colors ${
-                        packageFraction === f
+                        packageFraction === label
                           ? 'border-ocean-600 bg-ocean-600 text-white'
                           : 'border-hairline bg-white text-ink'
                       }`}
                     >
-                      {f}
+                      {label}
                     </button>
                   ))}
                 </div>
-                {packageFraction && (
+                <div className="mt-3 flex items-center gap-2">
+                  <span className="text-xs font-bold text-ink">Or pieces eaten:</span>
+                  <button
+                    type="button"
+                    aria-label="Decrease pieces eaten"
+                    onClick={() => { setPackagePieces((v) => Math.max(1, v - 1)); setPortion('custom') }}
+                    className="flex h-9 w-9 items-center justify-center rounded-full bg-ocean-50 font-extrabold text-ocean-600"
+                  >
+                    &minus;
+                  </button>
+                  <input
+                    aria-label="Pieces eaten"
+                    type="number"
+                    min="1"
+                    value={packagePieces}
+                    onChange={(e) => { setPackagePieces(Math.max(1, Number(e.target.value) || 1)); setPortion('custom') }}
+                    className="w-16 rounded-lg bg-ocean-50 p-2 text-center text-sm font-bold text-ink"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Increase pieces eaten"
+                    onClick={() => { setPackagePieces((v) => v + 1); setPortion('custom') }}
+                    className="flex h-9 w-9 items-center justify-center rounded-full bg-ocean-50 font-extrabold text-ocean-600"
+                  >
+                    <Plus size={16} strokeWidth={2.6} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      // Piece weight estimated from the package: whole package ÷
+                      // typical piece count is unknown, so per-serving weight is
+                      // the best available basis. 1 "piece" ≈ 1 manufacturer serving.
+                      setCustomMultiplier(Math.min(5, Math.max(0.1, packagePieces)))
+                      setPortion('custom')
+                    }}
+                    className="ml-auto min-h-9 rounded-xl bg-ocean-600 px-3 text-xs font-bold text-white"
+                  >
+                    Apply pieces
+                  </button>
+                </div>
+                {(packageFraction || packagePieces !== 1) && (
                   <p className="mt-2 text-xs font-bold text-ocean-600">
-                    Saved with your note: consumed {packageFraction} of the package.
+                    Saved with your record: consumed {packageFraction || `${packagePieces} piece(s)`} of the package.
                   </p>
                 )}
               </section>
@@ -1150,6 +1357,9 @@ export default function FoodScanPage() {
                 const projected = previous === null || meal === null ? null : Math.round((previous+meal)*10)/10
                 return {...f, projected, target:refFor(f.targetKey), previous, meal}
               })
+              const previousWasOver = bars
+                .filter((b) => b.previous !== null && b.target !== null && b.previous > b.target)
+                .map((b) => b.label)
               const amberAlerts = reliable && profile.nutritionAlerts !== false ? bars.flatMap(b=>{
                 const target = targets.find(t=>t.key===b.targetKey)
                 // Upper-limit nutrients: sodium/satfat always; sugar/carbs only
@@ -1157,6 +1367,8 @@ export default function FoodScanPage() {
                 // the auto WHO <10%-energy reference for everyone.
                 const upper = b.targetKey==='sodium' || b.targetKey==='satfat' || b.targetKey==='freeSugar' || (['sugar','carbs'].includes(b.targetKey) && ['professional','user-defined'].includes(target?.source ?? ''))
                 if (!upper || !b.target || b.projected===null || b.projected < b.target*0.8) return []
+                const reduced = b.meal !== null && previousWasOver.includes(b.label)
+                if (reduced) return [{title:`${b.label} now within your reference`,body:`Reducing the portion brought your projected intake to ${b.projected} ${b.unit} / ${b.target} ${b.unit}. Good adjustment.`}]
                 return [{title:`${b.label} ${b.projected>=b.target?'would reach or exceed':'approaching'} your reference`,body:`Projected recorded intake: ${b.projected} ${b.unit} / ${b.target} ${b.unit}. Estimates are approximate; review your portion if needed.`}]
               }) : []
 
