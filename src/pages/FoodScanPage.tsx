@@ -61,7 +61,7 @@ const todayIso = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-type Step = 'capture' | 'analysing' | 'results'
+type Step = 'capture' | 'analysing' | 'clarifications' | 'results'
 
 /** Lightweight food plate illustration for the scanning area. */
 function FoodPlateIllustration() {
@@ -229,7 +229,13 @@ export default function FoodScanPage() {
         result.ingredients.map((i) => ({ name: i.name, portion: i.portion_description, grams: i.estimated_grams == null ? '' : String(i.estimated_grams) })),
       )
       if (!options?.skipVision && !options?.answers) setMealName(result.foodName)
-      setStep('results')
+      // Mandatory clarification stage: when the AI flagged uncertain
+      // preparation/portion details, questions are shown BEFORE any
+      // nutritional results. Skip only when the user chooses to.
+      const hasQuestions =
+        result.questions.length > 0 ||
+        (result.questionDetails?.length ?? 0) > 0
+      setStep(hasQuestions && !options?.answers ? 'clarifications' : 'results')
     } catch (err) {
       const message =
         err instanceof FoodAnalysisError
@@ -658,6 +664,85 @@ export default function FoodScanPage() {
           </section>
         )}
 
+                {/* Step: clarifications — shown BEFORE results when the AI flagged
+            uncertain preparation, portions or hidden ingredients. Answers
+            re-run the analysis so they genuinely change the nutrition. */}
+        {step === 'clarifications' && analysis && (
+          <div className="flex flex-col gap-4">
+            <section aria-label="Clarification questions" className="rounded-card bg-white p-4 shadow-card">
+              <h2 className="text-lg font-extrabold text-ink">A few quick questions</h2>
+              <p className="mt-1 text-sm leading-snug text-ink-soft">
+                Before showing nutrition, a few details about{' '}
+                <span className="font-extrabold text-ink">{analysis.foodName}</span> affect the
+                result — preparation, portion and hidden ingredients aren&apos;t always visible in
+                a photo. Pick an answer or choose &ldquo;Not sure&rdquo;.
+              </p>
+              <div className="mt-4 flex flex-col gap-4">
+                {(analysis.questionDetails?.length
+                  ? analysis.questionDetails.map((q, i) => ({ ...q, fallbackIndex: i }))
+                  : analysis.questions.map((q, i) => ({
+                      question: q, ingredient: null, reason: 'Affects the estimated values',
+                      options: ['Yes', 'No', 'Not sure'], affects: 'reference', fallbackIndex: i,
+                    }))
+                ).map((q, qi) => (
+                  <div key={q.question} className="rounded-2xl bg-ocean-50 p-4">
+                    <p className="text-sm font-extrabold text-ink">{q.question}</p>
+                    {q.ingredient && (
+                      <p className="mt-0.5 text-xs font-bold text-ocean-600">
+                        Affects: {q.ingredient}
+                      </p>
+                    )}
+                    <p className="mt-0.5 text-xs text-ink-soft">{q.reason}</p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {q.options.map((option) => (
+                        <button
+                          key={option}
+                          type="button"
+                          onClick={() =>
+                            setClarifications((prev) => ({ ...prev, [`q${qi}`]: `${q.question} → ${option}` }))
+                          }
+                          aria-pressed={clarifications[`q${qi}`] === `${q.question} → ${option}`}
+                          className={`min-h-10 rounded-full border-2 px-3.5 text-sm font-bold transition-colors ${
+                            clarifications[`q${qi}`] === `${q.question} → ${option}`
+                              ? 'border-ocean-600 bg-ocean-600 text-white'
+                              : 'border-hairline bg-white text-ink'
+                          }`}
+                        >
+                          {option}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      aria-label={`Answer ${q.question}`}
+                      placeholder="Or enter quantity / details"
+                      className="mt-2 w-full rounded-xl border border-hairline bg-white p-2 text-sm"
+                      onChange={(e) =>
+                        setClarifications((prev) => ({ ...prev, [`q${qi}`]: `${q.question} → ${e.target.value}` }))
+                      }
+                    />
+                  </div>
+                ))}
+              </div>
+              <p className="mt-3 text-xs font-bold text-ink-soft">
+                Skipping keeps the uncertainty — the estimate stays flagged as uncertain rather
+                than pretending the details are known.
+              </p>
+              <div className="mt-3 flex flex-col gap-2">
+                <Button
+                  fullWidth
+                  disabled={refining || Object.keys(clarifications).length === 0}
+                  onClick={refineWithAnswers}
+                >
+                  {refining ? 'Recalculating with your answers…' : 'Apply Answers & Calculate Nutrition'}
+                </Button>
+                <Button fullWidth disabled={refining} onClick={() => setStep('results')} className="!bg-white !text-ocean-600 !border-2 !border-ocean-600">
+                  Skip — show estimate as uncertain
+                </Button>
+              </div>
+            </section>
+          </div>
+        )}
+
         {step === 'results' && analysis && scaled && (
           <form onSubmit={handleSave} className="flex flex-col gap-5">
             {/* Detected meal */}
@@ -789,46 +874,6 @@ export default function FoodScanPage() {
                 Recalculation uses regional and USDA reference data — the photo is not sent again.
               </p>
             </section>
-
-            {/* Clarification questions returned by the analysis */}
-            {analysis.questions.length > 0 && (
-              <section aria-label="Clarification questions" className="rounded-card bg-white p-4 shadow-card">
-                <h2 className="text-base font-extrabold text-ink">A few quick questions</h2>
-                <p className="mt-0.5 text-xs font-bold text-ink-soft">
-                  The scan flagged uncertain items — hidden ingredients aren&apos;t always visible.
-                </p>
-                <div className="mt-3 flex flex-col gap-3">
-                  {analysis.questions.map((q, qi) => (
-                    <div key={q} className="rounded-2xl bg-ocean-50 p-3">
-                      <p className="text-sm font-bold text-ink">{q}</p>
-                      <div className="mt-2 flex flex-wrap gap-2">
-                        {['Yes', 'No', 'Not sure'].map((option) => (
-                          <button
-                            key={option}
-                            type="button"
-                            onClick={() =>
-                              setClarifications((prev) => ({ ...prev, [`q${qi}`]: `${q} → ${option}` }))
-                            }
-                            aria-pressed={clarifications[`q${qi}`] === `${q} → ${option}`}
-                            className={`min-h-10 rounded-full border-2 px-3.5 text-sm font-bold transition-colors ${
-                              clarifications[`q${qi}`] === `${q} → ${option}`
-                                ? 'border-ocean-600 bg-ocean-600 text-white'
-                                : 'border-hairline bg-white text-ink'
-                            }`}
-                          >
-                            {option}
-                          </button>
-                        ))}
-                      </div>
-                      <input aria-label={`Answer ${q}`} placeholder="Or enter quantity / details" className="mt-2 w-full rounded-xl border border-hairline bg-white p-2 text-sm" onChange={e=>setClarifications(prev=>({...prev,[`q${qi}`]:`${q} → ${e.target.value}`}))}/>
-                    </div>
-                  ))}
-                  <Button fullWidth disabled={refining} onClick={refineWithAnswers}>
-                    {refining ? 'Refining…' : 'Apply Answers & Refine'}
-                  </Button>
-                </div>
-              </section>
-            )}
 
             {/* Portion confirmation */}
             <section aria-label="Portion size" className="rounded-card bg-white p-4 shadow-card">
@@ -1111,6 +1156,11 @@ export default function FoodScanPage() {
                 <p className="mt-1 text-xs font-bold text-ink-soft">
                   {analysis.matchedIngredients}/{analysis.totalIngredients} ingredients matched ·
                   uncertainty: {analysis.uncertainty}
+                  {analysis.uncertainty !== 'low' && analysis.uncertaintyReasons && analysis.uncertaintyReasons.length > 0 && (
+                    <span className="block mt-0.5 font-semibold text-amber-700">
+                      Why: {analysis.uncertaintyReasons.join('; ')}
+                    </span>
+                  )}
                 </p>
                 {analysis.foodCategory === 'packaged_snack' && (
                   <p className="mt-1 text-xs font-extrabold text-ocean-700">
@@ -1122,15 +1172,17 @@ export default function FoodScanPage() {
                   <details className="mt-2 rounded-xl bg-ocean-50 p-3">
                     <summary className="cursor-pointer text-xs font-bold text-ocean-600">
                       {analysis.confidence.level === 'high'
-                        ? 'Data quality: High'
+                        ? 'Data quality: Moderate-to-High'
                         : analysis.confidence.level === 'medium'
                           ? 'Data quality: Moderate'
                           : 'Data quality: Low'}
                       {' — How was this calculated?'}
                     </summary>
                     <ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-ink-soft">
+                      <li>Food recognition: {analysis.recognitionUncertainty === 'low' ? 'clear' : analysis.recognitionUncertainty === 'medium' ? 'partly uncertain' : 'uncertain'}</li>
+                      <li>Preparation method: {analysis.preparationCertainty === 'known' ? analysis.cookingMethod : 'unknown — ask via clarifications or edit ingredients'}</li>
+                      <li>Portion sizes: {analysis.portionCertainty === 'estimated' ? 'estimated from the photo (editable above) — photo weights are always estimates' : 'unknown — enter weights above'}</li>
                       <li>Matched ingredients: {analysis.matchedIngredients} of {analysis.totalIngredients}</li>
-                      <li>Estimated portion sizes from the photo (editable above)</li>
                       {analysis.sources.length > 0 && <li>Nutrition sources: {analysis.sources.join('; ')}</li>}
                       {analysis.unmatchedIngredients && analysis.unmatchedIngredients.length > 0 && (
                         <li>No reference found: {analysis.unmatchedIngredients.join(', ')}</li>
@@ -1138,7 +1190,22 @@ export default function FoodScanPage() {
                       {analysis.partialNotes && analysis.partialNotes.length > 0 && (
                         <li>{analysis.partialNotes.join('; ')}</li>
                       )}
+                      {analysis.uncertaintyReasons && analysis.uncertaintyReasons.length > 0 && (
+                        <li>Reasons for uncertainty: {analysis.uncertaintyReasons.join('; ')}</li>
+                      )}
                       <li>Method: reference values × estimated weights, with preparation adjustments</li>
+                      <li>Per ingredient:
+                        <ul className="mt-1 list-[circle] pl-4">
+                          {analysis.itemBreakdown?.map((b) => (
+                            <li key={b.name}>
+                              {b.name} — {b.weightUsedG ?? '?'} g · {b.source ?? 'no reference'}
+                              {b.per100g?.kcal != null && ` · ${(b.per100g.kcal).toFixed(0)} kcal/100g`}
+                              {b.per100g?.sodium != null && ` · ${b.per100g.sodium.toFixed(0)} mg sodium/100g`}
+                              {b.kcalContribution != null && ` · ${Math.round(b.kcalContribution)} kcal`}
+                            </li>
+                          ))}
+                        </ul>
+                      </li>
                     </ul>
                   </details>
                 )}

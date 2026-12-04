@@ -73,6 +73,16 @@ interface VisionResult {
   }>
   cooking_method: string
   questions: string[]
+  /** Structured clarification metadata per question: which ingredient it
+   *  affects, why it matters, and suggested answer options. */
+  question_details?: Array<{
+    question: string
+    ingredient: string | null
+    reason: string
+    options: string[]
+    /** Which nutrient/reference the answer changes. */
+    affects: string
+  }>
 }
 
 function visionSystemPrompt(answers?: Record<string, string> | null): string {
@@ -97,11 +107,14 @@ Rules:
 - For packaged products: read product_name, brand and any visible nutrition label values; report the serving basis in serving_label (per 100 g / per 100 ml / per packet with grams).
 - If a barcode is visible, include it in product_name as "barcode:<digits>".
 - One physical piece of food must appear exactly once. Never split one item into multiple ingredients, and never also add the dish as a whole when its components are listed.
-- FRIED vs PLAIN: distinguish carefully. "Nasi goreng", "mee goreng", "char kuey teow", "kway teow goreng" are FRIED dishes cooked in oil — name them exactly that way. Only use "white rice" / "plain rice" for clearly plain steamed rice. If the dish name contains "goreng" (fried), the staple is the fried version, never plain white rice.
+- FRIED vs PLAIN: distinguish carefully. "Nasi goreng", "mee goreng", "char kuey teow", "kway teow goreng" are FRIED dishes cooked in oil — name them exactly that way. Only use "white rice" / "plain rice" for clearly plain steamed rice. If the dish name contains "goreng" (fried), the staple is the fried version, never plain white rice. NEVER convert plain steamed rice into a fried dish on your own — if the preparation of rice is visually uncertain, keep it as "white rice" and ask the user.
 - Ask about hidden oil/sugar instead of adding ingredients already included in a prepared dish. For roti canai, name the bread "roti canai" and list each visible sauce separately. For an apple, use "apple, raw". Name each prepared component as eaten.
 - Add a STANDALONE cooking-oil component ONLY when oil is visibly separate or the user's clarification answers state oil/butter/ghee was used in cooking a component that is NOT already a known fried dish with oil included in its reference (e.g. user-fried rice at home, stir-fried vegetables). For recognised fried dishes (nasi goreng, mee goreng, char kuey teow, etc.) do NOT add a separate oil ingredient — the fried-dish reference already includes cooking oil.
 - cooking_method: report how the component was actually cooked — fried (wok/deep-fried, glistening surface), steamed, boiled, grilled/charred, raw, or unknown. Never report "steamed" for glistening/oil-cooked food.
 - questions: 0-4 short clarification questions about uncertain items ONLY (number of pieces, sauce/dhal quantity, hidden sugar, milk in drinks, oil/butter/ghee used in cooking when the dish is home-cooked or the cooking method is uncertain, and whether rice is fried or plain when unclear). If everything is clear, return [].
+- question_details: structured metadata for the SAME questions, in the same order. Each entry:
+  {"question":"<the exact question text>","ingredient":"<affected component name or null>","reason":"<why this matters for nutrition>","options":["<3-5 concrete answer choices>"],"affects":"<portion|preparation|reference|hidden-ingredient>"}
+  Only ask questions whose answers genuinely change the nutritional result. If the meal is unambiguous, return question_details: [].
 - For beverages with stated sweetness levels: 0% sweetness does NOT mean zero sugar - milk, toppings and premixed powders still contain sugar. Note this in a clarification question.
 - Never output glucose/blood-sugar values. Never output nutrient numbers.
 
@@ -1335,10 +1348,21 @@ Deno.serve(async (req) => {
     const matchedCount = items.filter((x) => x.per100g && x.grams !== null && x.matchedNutrients > 0).length
     const coverage = matchedCount / Math.max(1, vision.ingredients.length)
     const isPartial = coverage < 1 || unmatched.length > 0 || partialNotes.length > 0
-    const uncertainty = isPartial || apiErrors.length > 0 || confidence.level === 'low' ? 'high' : confidence.level === 'high' ? 'low' : 'medium'
+    const prepUnknown = vision.cooking_method === 'unknown'
+    const uncertainty = isPartial || apiErrors.length > 0 || confidence.level === 'low' || prepUnknown ? 'high' : confidence.level === 'high' ? 'low' : 'medium'
 
-    // Follow-up questions the user should confirm (pieces, sauce amounts).
+    // Follow-up questions the user should confirm (pieces, sauce amounts),
+    // with structured metadata for the UI (affected ingredient, reason,
+    // options). Questions arrive BEFORE results are finalised.
     const confirmQuestions = vision.questions ?? []
+    const questionDetails = (vision.question_details ?? []).filter(q =>
+      q && typeof q.question === 'string' && q.question.trim()).slice(0, 4)
+
+    // Preparation/portion certainty: explicit data-quality signals beyond
+    // match coverage. Vision-reported low portion confidence or an unknown
+    // cooking method both degrade certainty.
+    const preparationCertainty = vision.cooking_method === 'unknown' ? 'unknown' : 'known'
+    const portionCertainty = items.every((it) => it.grams !== null) ? 'estimated' : 'unknown'
 
     return json({
       foodName: vision.food_name,
@@ -1350,7 +1374,15 @@ Deno.serve(async (req) => {
       cookingMethod: vision.cooking_method,
       ingredients: vision.ingredients,
       questions: confirmQuestions,
-      nutritionPerServing: nutrition,
+      questionDetails,
+      preparationCertainty,
+      portionCertainty,
+      uncertaintyReasons: [
+        ...partialNotes.slice(0, 3),
+        ...(vision.cooking_method === 'unknown' ? ['Cooking method not identified'] : []),
+        ...(items.some((it) => it.grams === null) ? ['Some portion weights could not be estimated'] : []),
+        ...(vision.recognition_uncertainty === 'high' ? ['Food recognition was uncertain'] : []),
+      ],
       /** True when only some components matched — UI must show "Partial Estimate". */
       partial: isPartial,
       /** Fraction of components contributing data (0..1). */

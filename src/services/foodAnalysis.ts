@@ -47,6 +47,21 @@ export interface FoodAnalysis {
   ingredients: FoodIngredient[]
   /** Clarification questions to show the user (empty after refinement). */
   questions: string[]
+  /** Structured clarification metadata (affected ingredient, reason,
+   *  options, what the answer changes). */
+  questionDetails?: Array<{
+    question: string
+    ingredient: string | null
+    reason: string
+    options: string[]
+    affects: string
+  }>
+  /** 'known' when the cooking method was identified, else 'unknown'. */
+  preparationCertainty?: 'known' | 'unknown'
+  /** 'estimated' when all portion weights are present, else 'unknown'. */
+  portionCertainty?: 'estimated' | 'unknown'
+  /** Human-readable reasons for any uncertainty. */
+  uncertaintyReasons?: string[]
   nutritionPerServing: Nutrition
   /** USDA reference descriptions actually matched. */
   sources: string[]
