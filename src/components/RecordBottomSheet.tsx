@@ -23,7 +23,7 @@ import { useOnboarding } from '../state/OnboardingContext'
 import { assessGlucose, assessBloodPressure, assessWeight, assessTemperature, assessLipids } from '../services/healthAssessment'
 import type { LipidPanel } from '../state/RecordsContext'
 import { deriveNonHdl, lipidToMmol } from '../state/RecordsContext'
-import { analyseLipidReport, compressReportImage, type ExtractedLipidPanel } from '../services/lipidReport'
+import { analyseLipidReport, analyseLipidReportText, compressReportImage, extractDocumentText, isDocumentFile, REPORT_ACCEPT, type ExtractedLipidPanel } from '../services/lipidReport'
 import { FileText } from 'lucide-react'
 import MedicalDeviceScan from './MedicalDeviceScan'
 import type { DeviceType } from './MedicalDeviceScan'
@@ -260,17 +260,24 @@ export default function RecordBottomSheet({
   // ---- AI blood-report extraction (cholesterol) ----
   async function runReportScan(file: File) {
     setReportError('')
-    if (file.size > 20 * 1024 * 1024) { setReportError('Image is too large (max 20 MB).'); return }
+    if (file.size > 20 * 1024 * 1024) { setReportError('File is too large (max 20 MB).'); return }
     setReportPhase('busy'); setMethod('ai'); setCategory('cholesterol')
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader()
-        reader.onload = () => resolve(reader.result as string)
-        reader.onerror = () => reject(new Error('Could not read the image.'))
-        reader.readAsDataURL(file)
-      })
-      const compressed = await compressReportImage(dataUrl)
-      const extracted = await analyseLipidReport(compressed)
+      let extracted: ExtractedLipidPanel
+      if (isDocumentFile(file)) {
+        // PDF/DOCX/DOC: extract the text layer client-side, analyse it.
+        const text = await extractDocumentText(file)
+        extracted = await analyseLipidReportText(text)
+      } else {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onload = () => resolve(reader.result as string)
+          reader.onerror = () => reject(new Error('Could not read the image.'))
+          reader.readAsDataURL(file)
+        })
+        const compressed = await compressReportImage(dataUrl)
+        extracted = await analyseLipidReport(compressed)
+      }
       setReportInfo(extracted)
       // Populate the confirmation form — the user MUST review before saving.
       // mg/dL reports are converted to mmol/L for storage.
@@ -559,7 +566,7 @@ export default function RecordBottomSheet({
             <input
               ref={reportCameraRef}
               type="file"
-              accept="image/*"
+              accept={REPORT_ACCEPT}
               capture="environment"
               className="hidden"
               onChange={(e) => { const f = e.target.files?.[0]; if (f) void runReportScan(f); e.target.value = '' }}
@@ -567,7 +574,7 @@ export default function RecordBottomSheet({
             <input
               ref={reportFileRef}
               type="file"
-              accept="image/*"
+              accept={REPORT_ACCEPT}
               className="hidden"
               onChange={(e) => { const f = e.target.files?.[0]; if (f) void runReportScan(f); e.target.value = '' }}
             />

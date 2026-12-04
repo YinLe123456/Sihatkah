@@ -97,8 +97,11 @@ Rules:
 - For packaged products: read product_name, brand and any visible nutrition label values; report the serving basis in serving_label (per 100 g / per 100 ml / per packet with grams).
 - If a barcode is visible, include it in product_name as "barcode:<digits>".
 - One physical piece of food must appear exactly once. Never split one item into multiple ingredients, and never also add the dish as a whole when its components are listed.
+- FRIED vs PLAIN: distinguish carefully. "Nasi goreng", "mee goreng", "char kuey teow", "kway teow goreng" are FRIED dishes cooked in oil — name them exactly that way. Only use "white rice" / "plain rice" for clearly plain steamed rice. If the dish name contains "goreng" (fried), the staple is the fried version, never plain white rice.
 - Ask about hidden oil/sugar instead of adding ingredients already included in a prepared dish. For roti canai, name the bread "roti canai" and list each visible sauce separately. For an apple, use "apple, raw". Name each prepared component as eaten.
-- questions: 0-4 short clarification questions about uncertain items ONLY (number of pieces, sauce/dhal quantity, hidden sugar, milk in drinks). If everything is clear, return [].
+- Add a STANDALONE cooking-oil component ONLY when oil is visibly separate or the user's clarification answers state oil/butter/ghee was used in cooking a component that is NOT already a known fried dish with oil included in its reference (e.g. user-fried rice at home, stir-fried vegetables). For recognised fried dishes (nasi goreng, mee goreng, char kuey teow, etc.) do NOT add a separate oil ingredient — the fried-dish reference already includes cooking oil.
+- cooking_method: report how the component was actually cooked — fried (wok/deep-fried, glistening surface), steamed, boiled, grilled/charred, raw, or unknown. Never report "steamed" for glistening/oil-cooked food.
+- questions: 0-4 short clarification questions about uncertain items ONLY (number of pieces, sauce/dhal quantity, hidden sugar, milk in drinks, oil/butter/ghee used in cooking when the dish is home-cooked or the cooking method is uncertain, and whether rice is fried or plain when unclear). If everything is clear, return [].
 - For beverages with stated sweetness levels: 0% sweetness does NOT mean zero sugar - milk, toppings and premixed powders still contain sugar. Note this in a clarification question.
 - Never output glucose/blood-sugar values. Never output nutrient numbers.
 
@@ -342,7 +345,20 @@ function refSimilarity(target: string, refName: string): number {
   if (t === r) return 1
   const plain = (x: string) => x.replace(/\b(plain|kosong)\b/g, '').replace(/\s+/g, ' ').trim()
   if (plain(t) === plain(r)) return 0.97
-  return 0
+  // Token-overlap similarity so real-world variants match (e.g. "nasi goreng
+  // ayam" -> "nasi goreng"). Guarded: at most one target token may be missing
+  // from the reference and Jaccard must clear 0.5, so unrelated dishes that
+  // merely share a word (e.g. "roti") never match.
+  const tTokens = new Set(t.split(' ').filter((w) => w.length > 2))
+  const rTokens = new Set(r.split(' ').filter((w) => w.length > 2))
+  if (tTokens.size === 0 || rTokens.size === 0) return 0
+  let overlap = 0
+  for (const tok of tTokens) if (rTokens.has(tok)) overlap++
+  let missing = 0
+  for (const tok of tTokens) if (!rTokens.has(tok)) missing++
+  const jaccard = overlap / (tTokens.size + rTokens.size - overlap)
+  if (missing > 1 || jaccard < 0.5) return 0
+  return Math.round((0.6 + jaccard * 0.35) * 100) / 100
 }
 
 interface DishRefRow {
@@ -1038,7 +1054,7 @@ Deno.serve(async (req) => {
         ...i,
         // Beverages are ml, not g — record the estimated volume as grams
         // (1 ml ≈ 1 g for drinks) so portion math works unchanged.
-        portion_description: i.portion_description.replace(/ml/ig, 'ml (≈g)'),
+        portion_description: i.portion_description.replace(/\bml\b/ig, 'ml (≈g)'),
       }))
       if (!vision.questions.some((q) => /sweet|sugar level|topping|cup size|size/i.test(q))) {
         vision.questions.push(
@@ -1240,8 +1256,21 @@ Deno.serve(async (req) => {
 
     // ---- Step 4: assemble result ----
     const completeNutrient = (key: keyof IngredientNutrients) => covered.includes(key) && items.filter(x=>x.per100g && x.grams !== null).every(x=>x.per100g![key] !== null)
+    // kcal: when a matched reference lacks kcal but provides macros, derive
+    // it (4/4/9 per g) so one kcal-null reference doesn't null the whole
+    // estimate. Macros remain null when genuinely missing.
+    const kcalCoveredItems = items.filter(x=>x.per100g && x.grams !== null)
+    const kcalEstimable = kcalCoveredItems.length > 0 && kcalCoveredItems.every(x=>
+      x.per100g!.kcal !== null || (x.per100g!.carbs !== null && x.per100g!.protein !== null && x.per100g!.fat !== null))
+    const kcalValue = kcalEstimable
+      ? kcalCoveredItems.reduce((sum, x) => {
+          const g = (x.grams ?? 0) / 100
+          if (x.per100g!.kcal !== null) return sum + x.per100g!.kcal * g
+          return sum + ((x.per100g!.carbs ?? 0) * 4 + (x.per100g!.protein ?? 0) * 4 + (x.per100g!.fat ?? 0) * 9) * g
+        }, 0)
+      : null
     const nutrition = {
-      kcal: completeNutrient('kcal') ? Math.round(totals.kcal) : null,
+      kcal: kcalValue !== null ? Math.round(kcalValue) : null,
       carbs: completeNutrient('carbs') ? Math.round(totals.carbs * 10) / 10 : null,
       sugar: completeNutrient('sugar') ? Math.round(totals.sugar * 10) / 10 : null,
       freeSugar: completeNutrient('freeSugar') ? Math.round(totals.freeSugar * 10) / 10 : null,

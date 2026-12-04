@@ -52,6 +52,39 @@ function toMmol(value: number, unit: string, isTriglycerides: boolean): number |
   return unit === 'mg/dL' ? Math.round(value * factor * 100) / 100 : Math.round(value * 100) / 100
 }
 
+/** Validate + normalise the model's JSON. The model may return values as
+ *  strings with units ("5.2 mmol/L", "<4.0") — strip everything except
+ *  digits, dot and sign so a legible value is never silently dropped as NaN. */
+function toNum(v: unknown): number | null {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null
+  if (typeof v === 'string') {
+    const m = /-?\d+(?:\.\d+)?/.exec(v.replace(/\s+/g, ''))
+    return m ? Number(m[0]) : null
+  }
+  return null
+}
+
+function buildResult(parsed: Record<string, unknown>) {
+  const unit = parsed.unit === 'mg/dL' ? 'mg/dL' : 'mmol/L'
+  const isTg = (field: string) => field === 'triglycerides'
+  const rawValues = [
+    toNum(parsed.totalCholesterol), toNum(parsed.ldl),
+    toNum(parsed.hdl), toNum(parsed.triglycerides),
+  ]
+  return {
+    totalCholesterol: toMmol(toNum(parsed.totalCholesterol) ?? 0, unit, false),
+    ldl: toMmol(toNum(parsed.ldl) ?? 0, unit, false),
+    hdl: toMmol(toNum(parsed.hdl) ?? 0, unit, false),
+    triglycerides: toMmol(toNum(parsed.triglycerides) ?? 0, unit, isTg('triglycerides')),
+    labRanges: typeof parsed.labRanges === 'string' && parsed.labRanges.trim() ? parsed.labRanges.trim().slice(0, 300) : null,
+    testDate: typeof parsed.testDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(String(parsed.testDate)) ? String(parsed.testDate) : null,
+    fasting: parsed.fasting === 'fasting' || parsed.fasting === 'non-fasting' ? parsed.fasting : 'unknown',
+    readable: rawValues.some((v) => v !== null && Number.isFinite(v) && v > 0),
+    notes: Array.isArray(parsed.notes) ? parsed.notes.map(String).slice(0, 5) : [],
+    model: ILMU_VISION_MODEL,
+  }
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS_HEADERS })
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405)
@@ -66,15 +99,57 @@ Deno.serve(async (req: Request) => {
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return json({ error: 'Invalid or expired session' }, 401)
 
-  let body: { image?: unknown; consent?: unknown }
+  let body: { image?: unknown; reportText?: unknown; consent?: unknown }
   try { body = await req.json() } catch { return json({ error: 'Invalid JSON body' }, 400) }
   if (body.consent !== true) return json({ error: 'User consent required for report processing' }, 403)
-  const image = typeof body.image === 'string' ? body.image : ''
-  if (!image.startsWith('data:image/')) return json({ error: 'Invalid image payload' }, 400)
-  if (image.length > 20_000_000) return json({ error: 'Image too large' }, 413)
 
   const keys = [Deno.env.get('ILMU_API_KEY'), Deno.env.get('ILMU_API_KEY2')].filter(Boolean)
   if (keys.length === 0) return json({ error: 'AI service is not configured.' }, 503)
+
+  // --- Document mode: PDF/DOCX reports are text-extracted CLIENT-SIDE and
+  // sent as reportText. Parsed with the same validation as the vision path —
+  // no simulated results. ---
+  if (typeof body.reportText === 'string' && body.reportText.trim()) {
+    const reportText = body.reportText.slice(0, 60_000)
+    const textPrompt = SYSTEM_PROMPT.replace('photograph of a blood test report', 'text extraction of a blood test report')
+    for (const key of keys) {
+      try {
+        const res = await fetch(ILMU_API_URL, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: ILMU_VISION_MODEL,
+            messages: [
+              { role: 'system', content: textPrompt },
+              { role: 'user', content: 'Extract the lipid panel from this blood test report text:
+
+' + reportText },
+            ],
+            max_tokens: 600,
+            temperature: 0,
+          }),
+        })
+        if (!res.ok) {
+          const t = await res.text().catch(() => '')
+          console.error('ILMU error:', res.status, t.slice(0, 200))
+          if (res.status === 429) return json({ error: 'AI service is busy. Please try again shortly.' }, 429)
+          continue
+        }
+        const data = await res.json()
+        const content: string = data.choices?.[0]?.message?.content ?? ''
+        const cleaned = content.replace(/^```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '')
+        const parsed = JSON.parse(cleaned)
+        return json(buildResult(parsed))
+      } catch (err) {
+        console.error('analyse-lipid-report text attempt failed:', err instanceof Error ? err.message : err)
+      }
+    }
+    return json({ error: 'Report analysis failed. Please enter the values manually.' }, 502)
+  }
+
+  const image = typeof body.image === 'string' ? body.image : ''
+  if (!image.startsWith('data:image/')) return json({ error: 'Invalid image payload. Upload a JPG/PNG/WebP image, or a PDF/DOCX/DOC report.' }, 400)
+  if (image.length > 20_000_000) return json({ error: 'Image too large' }, 413)
 
   for (const key of keys) {
     try {
@@ -108,24 +183,7 @@ Deno.serve(async (req: Request) => {
       const cleaned = content.replace(/^```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '')
       const parsed = JSON.parse(cleaned)
 
-      const unit = parsed.unit === 'mg/dL' ? 'mg/dL' : 'mmol/L'
-      const isTg = (field: string) => field === 'triglycerides'
-      const result = {
-        totalCholesterol: toMmol(Number(parsed.totalCholesterol), unit, false),
-        ldl: toMmol(Number(parsed.ldl), unit, false),
-        hdl: toMmol(Number(parsed.hdl), unit, false),
-        triglycerides: toMmol(Number(parsed.triglycerides), unit, isTg('triglycerides')),
-        labRanges: typeof parsed.labRanges === 'string' && parsed.labRanges.trim() ? parsed.labRanges.trim().slice(0, 300) : null,
-        testDate: typeof parsed.testDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.testDate) ? parsed.testDate : null,
-        fasting: parsed.fasting === 'fasting' || parsed.fasting === 'non-fasting' ? parsed.fasting : 'unknown',
-        readable: Boolean(parsed.readable) &&
-          [parsed.totalCholesterol, parsed.ldl, parsed.hdl, parsed.triglycerides].some(
-            (v: unknown) => typeof v === 'number' && Number.isFinite(v) && (v as number) > 0,
-          ),
-        notes: Array.isArray(parsed.notes) ? parsed.notes.map(String).slice(0, 5) : [],
-        model: ILMU_VISION_MODEL,
-      }
-      return json(result)
+      return json(buildResult(parsed))
     } catch (err) {
       console.error('analyse-lipid-report attempt failed:', err instanceof Error ? err.message : err)
     }
