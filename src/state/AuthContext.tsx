@@ -101,7 +101,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       },
       sendPasswordReset: async (email) => {
         const { error } = await supabase.auth.resetPasswordForEmail(email, {
-          redirectTo: window.location.origin + '/reset-password',
+          // Respect the deploy base path ('/Sihatkah/' on GitHub Pages, '/' on Vercel/local).
+          redirectTo: window.location.origin + import.meta.env.BASE_URL.replace(/\/$/, '') + '/reset-password',
         })
         if (error) return { error: error.message }
         return {}

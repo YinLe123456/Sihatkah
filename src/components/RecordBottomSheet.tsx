@@ -610,6 +610,8 @@ export default function RecordBottomSheet({
               type="button"
               onClick={() => {
                 onClose()
+                // React Router navigation honors the deploy base path
+                // ('/Sihatkah/' on GitHub Pages, '/' on Vercel/local).
                 navigate('/food-scan')
               }}
               className="flex min-h-28 w-full items-center gap-4 rounded-2xl bg-ocean-600 px-5 py-4 text-left text-white transition-colors hover:bg-ocean-700"
