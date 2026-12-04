@@ -24,11 +24,14 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      # Frontend-only deployment: no Supabase env vars are configured here,
-      # so the app builds in demo mode (localStorage-backed mock backend).
+      # Supabase env vars come from repository secrets/variables. When both
+      # are set the site runs against the real backend; otherwise it falls
+      # back to demo mode (localStorage mock) — the app supports both.
       - run: npm run build
         env:
           VITE_PAGES_BASE: /Sihatkah/
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
       - name: SPA fallback
         run: cp dist/index.html dist/404.html
       - uses: actions/configure-pages@v5
