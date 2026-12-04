@@ -394,6 +394,7 @@ const rowToResult = (row: DishRefRow): LookupResult => ({
     protein: row.protein_per_100g,
     fat: row.fat_per_100g,
     satfat: row.satfat_per_100g,
+    freeSugar: row.free_sugar_per_100g,
     fibre: row.fibre_per_100g,
   },
   source: `${row.food_name} (${row.external_id?.startsWith('hawker:') ? 'Singapore regional reference' : row.estimation_method === 'published'
@@ -1254,7 +1255,34 @@ Deno.serve(async (req) => {
       `[SUMMARY] dish="${vision.food_name}" components=${vision.ingredients.length} dishMatch=${dishMatch ? 'yes' : 'no'} matched=${items.filter((x) => x.per100g).length} unmatched=${unmatched.length} apiErrors=${apiErrors.length}`,
     )
 
-    // ---- Step 4: assemble result ----
+    // ---- Step 4: deterministic validation engine ----
+    // Checks plausibility of the computed result; inconsistencies are recorded
+    // as notes and lower the displayed confidence — never silently altered.
+    const validationIssues: string[] = []
+    const plausible = (v: number | null | undefined) => v == null || (Number.isFinite(v) && v >= 0)
+    for (const x of items) {
+      const per = x.per100g
+      if (!per) continue
+      if (per.sugar != null && per.carbs != null && per.sugar > per.carbs + 0.5)
+        validationIssues.push(`${x.name}: sugar exceeds total carbohydrates — reference may be unreliable`)
+      if (per.satfat != null && per.fat != null && per.satfat > per.fat + 0.5)
+        validationIssues.push(`${x.name}: saturated fat exceeds total fat — reference may be unreliable`)
+      if (per.freeSugar != null && per.sugar != null && per.freeSugar > per.sugar + 0.5)
+        validationIssues.push(`${x.name}: free sugar exceeds total sugar — reference may be unreliable`)
+      for (const [k, v] of Object.entries(per)) {
+        if (v != null && (!Number.isFinite(v) || v < 0))
+          validationIssues.push(`${x.name}: implausible ${k} value`)
+      }
+      if (per.kcal != null && per.carbs != null && per.protein != null && per.fat != null) {
+        const derived = per.carbs * 4 + per.protein * 4 + per.fat * 9
+        if (derived > 0 && (per.kcal < derived * 0.5 || per.kcal > derived * 1.7))
+          validationIssues.push(`${x.name}: kcal inconsistent with macronutrients — flagged as uncertain`)
+      }
+    }
+    if (!plausible(totals.kcal) || !plausible(totals.carbs) || !plausible(totals.sodium))
+      validationIssues.push('Computed totals contain implausible values')
+
+    // ---- Step 4b: assemble result ----
     const completeNutrient = (key: keyof IngredientNutrients) => covered.includes(key) && items.filter(x=>x.per100g && x.grams !== null).every(x=>x.per100g![key] !== null)
     // kcal: when a matched reference lacks kcal but provides macros, derive
     // it (4/4/9 per g) so one kcal-null reference doesn't null the whole
@@ -1281,6 +1309,11 @@ Deno.serve(async (req) => {
       transfat: completeNutrient('transfat') ? Math.round(totals.transfat * 10) / 10 : null,
       dietChol: completeNutrient('dietChol') ? Math.round(totals.dietChol) : null,
       fibre: completeNutrient('fibre') ? Math.round(totals.fibre * 10) / 10 : null,
+    }
+
+    if (validationIssues.length) {
+      partialNotes.push(...validationIssues.slice(0, 4))
+      apiErrors.push(`${validationIssues.length} validation issue(s) detected`)
     }
 
     const confidence = computeConfidence(

@@ -293,10 +293,12 @@ export default function FoodScanPage() {
         fibre: scaledNow.fibre,
         sodium: scaledNow.sodium,
         satfat: scaledNow.satfat,
+        freeSugar: scaledNow.freeSugar ?? null,
         partial: analysis.partial,
         reliable: !analysis.partial && analysis.confidence?.level !== 'low' && !/recipe-based estimate|unverified estimate/i.test(analysis.sources.join(' ')),
         sources: analysis.sources,
         scanId: marker,
+        clarifications: Object.keys(clarifications).length ? clarifications : undefined,
       },
     })
     setSaving(false)
@@ -318,6 +320,7 @@ export default function FoodScanPage() {
   const monitoring = profile.conditions
   const monitorsDiabetes = monitoring.includes('diabetes')
   const monitorsHypertension = monitoring.includes('hypertension')
+  const monitorsCholesterol = monitoring.includes('cholesterol')
 
   return (
     <div className="app-shell flex min-h-dvh flex-col">
@@ -1010,8 +1013,24 @@ export default function FoodScanPage() {
                   ? 'Carbohydrates and sugar matter most for you. Recording meals alongside your blood glucose readings helps you and your care team compare patterns over time — a photo cannot measure your blood glucose.'
                   : monitorsHypertension
                     ? 'Keep an eye on sodium when estimates are available. Pairing meals with your blood pressure records helps reveal patterns — a photo cannot measure your blood pressure.'
-                    : 'A balanced plate across the day supports general wellness. Recording meals helps you see your routine at a glance.'}
+                    : monitorsCholesterol
+                      ? 'Saturated fat and fibre matter most for you. Recording meals alongside your lipid panel results helps reveal patterns over time — a photo cannot measure your cholesterol.'
+                      : 'A balanced plate across the day supports general wellness. Recording meals helps you see your routine at a glance.'}
               </p>
+              {monitorsDiabetes && scaled.carbs != null && scaled.carbs > 20 && (
+                <div className="mt-3 rounded-2xl bg-white p-3" aria-label="Blood glucose awareness">
+                  <p className="text-sm font-extrabold text-ink">Blood Glucose Awareness</p>
+                  <p className="mt-1 text-sm leading-relaxed text-ink">
+                    Although this meal contains {scaled.sugar != null ? `only ${scaled.sugar} g of total sugar, it contains` : ''} about {Math.round(scaled.carbs)} g of
+                    carbohydrates{scaled.sugar != null && scaled.sugar <= 5 ? ' (little of it as sugar)' : ''}. Digestible starch from
+                    rice, noodles or bread breaks down into glucose and may raise your blood glucose after eating —
+                    portion size matters as much as sugar.
+                  </p>
+                  <p className="mt-1 text-xs font-bold text-ink-soft">
+                    A photograph cannot predict your blood glucose readings — compare with your records.
+                  </p>
+                </div>
+              )}
               <p className="mt-2 text-xs font-bold text-ink-soft">
                 General information only — not medical advice or a personalised diet.
               </p>
@@ -1120,6 +1139,7 @@ export default function FoodScanPage() {
                 {label:'Fat', key:'fat', targetKey:'fat', unit:'g'},
                 {label:'Saturated fat', key:'satfat', targetKey:'satfat', unit:'g'},
                 {label:'Fibre', key:'fibre', targetKey:'fibre', unit:'g'},
+                {label:'Free sugar', key:'freeSugar', targetKey:'freeSugar', unit:'g'},
               ] as const
               const bars = fields.map(f=>{
                 const previous = knownTotal(f.key)
@@ -1132,7 +1152,10 @@ export default function FoodScanPage() {
               })
               const amberAlerts = reliable && profile.nutritionAlerts !== false ? bars.flatMap(b=>{
                 const target = targets.find(t=>t.key===b.targetKey)
-                const upper = b.targetKey==='sodium' || b.targetKey==='satfat' || (['sugar','carbs'].includes(b.targetKey) && ['professional','user-defined'].includes(target?.source ?? ''))
+                // Upper-limit nutrients: sodium/satfat always; sugar/carbs only
+                // with explicit user or professional targets; free sugar uses
+                // the auto WHO <10%-energy reference for everyone.
+                const upper = b.targetKey==='sodium' || b.targetKey==='satfat' || b.targetKey==='freeSugar' || (['sugar','carbs'].includes(b.targetKey) && ['professional','user-defined'].includes(target?.source ?? ''))
                 if (!upper || !b.target || b.projected===null || b.projected < b.target*0.8) return []
                 return [{title:`${b.label} ${b.projected>=b.target?'would reach or exceed':'approaching'} your reference`,body:`Projected recorded intake: ${b.projected} ${b.unit} / ${b.target} ${b.unit}. Estimates are approximate; review your portion if needed.`}]
               }) : []

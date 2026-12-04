@@ -67,6 +67,8 @@ export interface MealNutrition {
   partial?: boolean
   sources?: string[]
   scanId?: string
+  /** Clarification answers confirmed by the user (question → answer). */
+  clarifications?: Record<string, string>
   /** Guideline-based assessment (glucose/BP/weight/temp) — structured, never
    *  appended to the description. Stored inside nutrition JSON. */
   assessment?: {
@@ -84,6 +86,8 @@ export interface MealNutrition {
   fat?: number | null
   fibre?: number | null
   sodium?: number | null
+  /** WHO <10%-energy free sugar estimate; null when not determinable. */
+  freeSugar?: number | null
 }
 
 export interface DiaryRecord {

@@ -184,6 +184,7 @@ export function scaleNutrition(nutrition: Nutrition, multiplier: number): Nutrit
     satfat: scale(nutrition.satfat),
     transfat: nutrition.transfat == null ? null : scale(nutrition.transfat),
     dietChol: nutrition.dietChol == null ? null : Math.round(nutrition.dietChol * multiplier),
+    freeSugar: nutrition.freeSugar == null ? null : scale(nutrition.freeSugar),
   }
 }
 
