@@ -103,6 +103,7 @@ export default function FoodScanPage() {
   const [pickedRefs, setPickedRefs] = useState<Record<string, PickedReference>>({})
   const [barcode, setBarcode] = useState('')
   const [barcodeMsg, setBarcodeMsg] = useState<string | null>(null)
+  const [barcodeLoading, setBarcodeLoading] = useState(false)
   const [packageFraction, setPackageFraction] = useState('')
   const [newIngredient, setNewIngredient] = useState('')
   const [mealCategory, setMealCategory] = useState<(typeof mealCategories)[number]>('Lunch')
@@ -448,24 +449,74 @@ export default function FoodScanPage() {
                   />
                   <button
                     type="button"
-                    disabled={barcode.length < 8}
+                    disabled={barcode.length < 8 || barcodeLoading}
                     onClick={() => {
+                      setBarcodeLoading(true)
                       setBarcodeMsg('Searching…')
-                      void lookupBarcode(barcode).then((r) => {
-                        if (!r.found) {
-                          setBarcodeMsg('Product not found. Scan the nutrition label instead, or take a photo of the package.')
-                          return
-                        }
-                        setBarcodeMsg(
-                          `Found: ${r.name}. Manufacturer-declared nutrition loaded — confirm the label values below after analysis.`,
-                        )
-                      }).catch((e: unknown) => {
-                        setBarcodeMsg(e instanceof Error ? e.message : 'Lookup failed.')
-                      })
+                      void lookupBarcode(barcode)
+                        .then((r) => {
+                          if (!r.found) {
+                            setBarcodeMsg('Product not found. Scan the nutrition label instead, or take a photo of the package.')
+                            return
+                          }
+                          // Load the manufacturer-declared product into the
+                          // same review editor as a photo scan: single
+                          // ingredient = the product, nutrition from OFF.
+                          const perServing = r.perServing ?? r.per100
+                          const basis = r.servingBasis ?? '100g'
+                          const product: FoodAnalysis = {
+                            foodName: r.name ?? 'Product',
+                            foodCategory: 'packaged_snack',
+                            brand: r.brand ?? null,
+                            servingBasis: basis,
+                            servingLabel: basis === 'serving' ? 'per serving' : 'per 100 g',
+                            cookingMethod: 'Packaged product',
+                            ingredients: [
+                              {
+                                name: r.name ?? 'Product',
+                                portion_description: basis === 'serving' ? 'per serving' : 'per 100 g',
+                                estimated_grams: r.servingG ?? (basis === 'serving' ? null : 100),
+                                confidence: 'high',
+                              },
+                            ],
+                            questions: [],
+                            nutritionPerServing:
+                              perServing ?? {
+                                kcal: null, carbs: null, sugar: null, protein: null,
+                                fat: null, fibre: null, sodium: null, satfat: null,
+                              },
+                            sources: [r.source ?? 'Open Food Facts (manufacturer-declared)'],
+                            matchedIngredients: 1,
+                            totalIngredients: 1,
+                            provenance: r.provenance ?? 'manufacturer',
+                            uncertainty: 'low',
+                            disclaimer:
+                              'Manufacturer-declared values from the product label (Open Food Facts). Values reflect the label, not a laboratory measurement of your portion.',
+                            model: 'barcode-lookup',
+                          }
+                          setScanId(crypto.randomUUID())
+                          setAnalysis(product)
+                          setIngredients(
+                            product.ingredients.map((i) => ({
+                              name: i.name,
+                              portion: i.portion_description,
+                              grams: i.estimated_grams == null ? '' : String(i.estimated_grams),
+                            })),
+                          )
+                          setMealName(product.foodName)
+                          setPortion('one')
+                          setCustomMultiplier(1)
+                          setStep('results')
+                          setBarcodeMsg(null)
+                        })
+                        .catch((e: unknown) => {
+                          setBarcodeMsg(e instanceof Error ? e.message : 'Lookup failed.')
+                        })
+                        .finally(() => setBarcodeLoading(false))
                     }}
                     className="min-h-12 rounded-2xl bg-ocean-600 px-4 text-sm font-bold text-white disabled:opacity-50"
                   >
-                    Look up
+                    {barcodeLoading ? 'Looking up…' : 'Look up'}
                   </button>
                 </div>
                 {barcodeMsg && <p className="text-xs font-bold text-ink-soft">{barcodeMsg}</p>}
@@ -584,7 +635,9 @@ export default function FoodScanPage() {
               <div className="rounded-card bg-white p-4 shadow-card">
                 <p className="flex items-center gap-1.5 text-xs font-bold text-ink-soft">
                   <Sparkles size={14} strokeWidth={2.2} className="text-ocean-600" aria-hidden="true" />
-                  Detected via ILMU Vision{analysis.cookingMethod !== 'unknown' ? ` · ${analysis.cookingMethod}` : ''}
+                  {analysis.model === 'barcode-lookup'
+                    ? 'Product barcode lookup · manufacturer-declared'
+                    : `Detected via ILMU Vision${analysis.cookingMethod !== 'unknown' ? ` · ${analysis.cookingMethod}` : ''}`}
                 </p>
                 <h2 className="mt-1 text-xl font-extrabold text-ink">{analysis.foodName}</h2>
                 {analysis.alternativeNames && analysis.alternativeNames.length > 0 && (

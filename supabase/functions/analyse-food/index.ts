@@ -941,8 +941,10 @@ Deno.serve(async (req) => {
     }
   }
 
-  if (body.skipVision && (!Array.isArray(body.ingredients) || !body.ingredients.length || body.ingredients.length > 20)) return json({error:'Provide 1–20 food components.'},400)
   // --- Barcode lookup mode (no ILMU credits; manufacturer-declared data) ---
+  // NOTE: must run BEFORE any image/consent validation — barcode lookups send
+  // no image. If a deployed version fails here with "Image must be…" or
+  // "User consent required", the deployment is stale: redeploy this function.
   if (body.mode === 'barcode') {
     // Preserve as string (leading zeros are significant in EAN/UPC).
     const code = String(body.barcode ?? '').trim()
@@ -997,6 +999,7 @@ Deno.serve(async (req) => {
     }
   }
 
+  if (body.skipVision && (!Array.isArray(body.ingredients) || !body.ingredients.length || body.ingredients.length > 20)) return json({error:'Provide 1–20 food components.'},400)
   if (body.consent !== true)
     return json({ error: 'User consent required for image processing' }, 403)
   if (!body.skipVision && (!body.image || !/^data:image\/(png|jpe?g|webp);base64,[A-Za-z0-9+/=]+$/.test(body.image))) {
