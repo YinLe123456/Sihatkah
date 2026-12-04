@@ -160,6 +160,12 @@ export default function RecordBottomSheet({
   const [deviceScan, setDeviceScan] = useState<DeviceType | null>(null)
   const reportCameraRef = useRef<HTMLInputElement>(null)
   const reportFileRef = useRef<HTMLInputElement>(null)
+  // True when the last extraction produced at least one lipid value.
+  const hasExtractedValues = Boolean(
+    reportInfo?.readable &&
+    [reportInfo.totalCholesterol, reportInfo.ldl, reportInfo.hdl, reportInfo.triglycerides]
+      .some((v) => v != null),
+  )
 
   // Close on Escape; lock body scroll while open.
   useEffect(() => {
@@ -594,15 +600,24 @@ export default function RecordBottomSheet({
               </div>
             )}
             {reportError && <p role="alert" className="text-sm text-red-700">{reportError}</p>}
-            {(reportPhase === 'done' || reportError) && (
-              <Button fullWidth onClick={() => setStep('form')}>
+            {reportPhase === 'done' && (
+              <Button
+                fullWidth
+                disabled={!hasExtractedValues}
+                onClick={() => setStep('form')}
+              >
                 Review &amp; Confirm Values
               </Button>
+            )}
+            {reportPhase === 'done' && !hasExtractedValues && (
+              <p className="text-xs font-bold text-ink-soft">
+                No values were extracted from this report — enter them manually below.
+              </p>
             )}
             <button
               type="button"
               onClick={() => { setCategory('cholesterol'); setStep('form') }}
-              className="min-h-12 text-center text-base font-bold text-ink-soft"
+              className="min-h-12 text-center text-base font-bold text-ocean-600"
             >
               Enter values manually instead
             </button>

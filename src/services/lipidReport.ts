@@ -52,6 +52,28 @@ async function extractDocText(file: File): Promise<string> {
   return runs.join('\n').replace(/\s{3,}/g, '\n').slice(0, 60_000)
 }
 
+/** Turn a functions.invoke error into a specific, actionable message. */
+function analyseLipidError(error: unknown): Error {
+  const e = error as { status?: number; context?: { status?: number; error?: string }; message?: string }
+  const status = e.status ?? e.context?.status
+  const detail = e.context?.error ?? ''
+  if (status === 404 || /Requested function was not found|not deployed/i.test(detail + ' ' + (e.message ?? ''))) {
+    return new Error(
+      'The report analysis service is not deployed on this Supabase project yet. Run: supabase functions deploy analyse-lipid-report — or enter the values manually.',
+    )
+  }
+  if (status === 401 || status === 403) {
+    return new Error('Your session has expired. Please sign in again and retry, or enter the values manually.')
+  }
+  if (status === 429 || /busy/i.test(detail)) {
+    return new Error('The AI service is busy. Please retry in a minute, or enter the values manually.')
+  }
+  return new Error(
+    (detail ? 'Report analysis failed: ' + detail : 'Report analysis is unavailable.') +
+    ' Please enter the values manually.',
+  )
+}
+
 /** Extract text from an uploaded document (PDF/DOCX/DOC). */
 export async function extractDocumentText(file: File): Promise<string> {
   const name = file.name.toLowerCase()
@@ -82,12 +104,11 @@ export async function analyseLipidReportText(reportText: string): Promise<Extrac
     headers: { Authorization: `Bearer ${token}` },
   })
   if (error) {
-    const ctx = (error as unknown as { context?: { error?: string } }).context
-    throw new Error(ctx?.error ?? 'Report analysis is unavailable. Please enter the values manually.')
+    throw analyseLipidError(error)
   }
   const result = data as Partial<ExtractedLipidPanel> | null
   if (!result || typeof result !== 'object') {
-    throw new Error('Could not interpret the report. Please enter the values manually.')
+    throw new Error('The analysis returned no readable data. Please enter the values manually.')
   }
   return {
     totalCholesterol: result.totalCholesterol ?? null,
@@ -153,12 +174,11 @@ export async function analyseLipidReport(imageDataUrl: string): Promise<Extracte
     headers: { Authorization: `Bearer ${token}` },
   })
   if (error) {
-    const ctx = (error as unknown as { context?: { error?: string } }).context
-    throw new Error(ctx?.error ?? 'Report analysis is unavailable. Please enter the values manually.')
+    throw analyseLipidError(error)
   }
   const result = data as Partial<ExtractedLipidPanel> | null
   if (!result || typeof result !== 'object') {
-    throw new Error('Could not interpret the report. Please enter the values manually.')
+    throw new Error('The analysis returned no readable data. Please enter the values manually.')
   }
   return {
     totalCholesterol: result.totalCholesterol ?? null,
