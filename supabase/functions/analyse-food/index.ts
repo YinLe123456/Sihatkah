@@ -1367,8 +1367,20 @@ Deno.serve(async (req) => {
     // with structured metadata for the UI (affected ingredient, reason,
     // options). Questions arrive BEFORE results are finalised.
     const confirmQuestions = [...(vision.questions ?? [])]
-    const questionDetails = (vision.question_details ?? []).filter(q =>
-      q && typeof q.question === 'string' && q.question.trim()).slice(0, 4)
+    const questionDetails = (vision.question_details ?? [])
+      .filter((q) => q && typeof q.question === 'string' && q.question.trim())
+      .slice(0, 4)
+      .map((q) => ({
+        ...q,
+        // The model may omit options or return non-strings — normalise so the
+        // client never renders undefined.
+        options: Array.isArray(q.options) && q.options.length > 0
+          ? q.options.map((o: unknown) => (typeof o === 'string' ? o : String(o))).slice(0, 6)
+          : ['Yes', 'No', 'Not sure'],
+        reason: typeof q.reason === 'string' && q.reason.trim() ? q.reason : 'Affects the estimated values',
+        ingredient: typeof q.ingredient === 'string' && q.ingredient.trim() ? q.ingredient : null,
+        affects: typeof q.affects === 'string' && q.affects.trim() ? q.affects : 'reference',
+      }))
 
     if (!body.skipVision && !body.answers && foodCategory !== 'packaged_snack') {
       const q = { question: 'How much of the photographed meal did you actually eat?', ingredient: null, reason: 'A photo cannot establish consumed weight. Include the number of pieces and sauce amount in your answer.', options: ['All pictured food', 'About half of each component', 'Not sure'], affects: 'portion' }

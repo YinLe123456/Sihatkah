@@ -680,7 +680,16 @@ export default function FoodScanPage() {
               </p>
               <div className="mt-4 flex flex-col gap-4">
                 {(analysis.questionDetails?.length
-                  ? analysis.questionDetails.map((q, i) => ({ ...q, fallbackIndex: i }))
+                  ? analysis.questionDetails.map((q, i) => ({
+                      question: typeof q.question === 'string' ? q.question : 'Please confirm a detail',
+                      ingredient: typeof q.ingredient === 'string' ? q.ingredient : null,
+                      reason: typeof q.reason === 'string' ? q.reason : 'Affects the estimated values',
+                      options: Array.isArray(q.options) && q.options.length > 0
+                        ? q.options.map((o) => (typeof o === 'string' ? o : String(o)))
+                        : ['Yes', 'No', 'Not sure'],
+                      affects: typeof q.affects === 'string' ? q.affects : 'reference',
+                      fallbackIndex: i,
+                    }))
                   : analysis.questions.map((q, i) => ({
                       question: q, ingredient: null, reason: 'Affects the estimated values',
                       options: ['Yes', 'No', 'Not sure'], affects: 'reference', fallbackIndex: i,
