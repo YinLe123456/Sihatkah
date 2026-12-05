@@ -80,8 +80,9 @@ export function RoutineProvider({ children }: { children: ReactNode }) {
       .from('routine_activities')
       .select('*')
       .eq('user_id', userId)
-      .then(({ data }) => {
+      .then(({ data, error: loadErr }) => {
         if (cancelled) return
+        if (loadErr) window.alert('Daily routines could not be loaded. Please refresh to retry.')
         const rows: RoutineActivity[] = (data ?? []).map((a) => ({
           id: a.id,
           name: a.name,
@@ -144,7 +145,7 @@ export function RoutineProvider({ children }: { children: ReactNode }) {
           })
           .select('id')
           .then(({ data, error }) => {
-            if (error) { setActivities(prev => prev.filter(x => x.id !== optimistic.id)); console.error("Schedule save failed", error.message); return }
+            if (error) { setActivities(prev => prev.filter(x => x.id !== optimistic.id)); window.alert('Routine could not be saved. Please retry.'); return }
             const row = (data as { id: string }[] | null)?.[0]
             if (row) {
               setActivities((prev) =>
@@ -206,17 +207,20 @@ export function RoutineProvider({ children }: { children: ReactNode }) {
           ])
         }
         if (!userId || activityId.startsWith('tmp-')) return
-        void supabase
-          .from('routine_completions')
-          .upsert(
-            {
-              user_id: userId,
-              activity_id: activityId,
-              completion_date: date,
-              completed: nextCompleted,
-            },
-            { onConflict: 'activity_id,completion_date' },
-          )
+        void (async () => {
+          const { error } = await supabase
+            .from('routine_completions')
+            .upsert(
+              {
+                user_id: userId,
+                activity_id: activityId,
+                completion_date: date,
+                completed: nextCompleted,
+              },
+              { onConflict: 'activity_id,completion_date' },
+            )
+          if (error) window.alert('Routine completion could not be saved. Please retry.')
+        })()
       },
       activitiesForDate: (date) => {
         const dayName = DAY_NAMES[new Date(`${date}T00:00:00`).getDay()]
