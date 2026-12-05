@@ -46,6 +46,9 @@ export interface FoodAnalysis {
   cookingMethod: string
   ingredients: FoodIngredient[]
   /** Clarification questions to show the user (empty after refinement). */
+  /** True when total sugar sums only from a subset of matched ingredients —
+   *  displayed as "At least X g" rather than the complete total. */
+  sugarAtLeast?: boolean
   questions: string[]
   /** Structured clarification metadata (affected ingredient, reason,
    *  options, what the answer changes). */
@@ -142,6 +145,7 @@ export function validateFoodAnalysis(value: unknown): FoodAnalysis {
     })),
     nutritionPerServing: normalizeNutrition(value.nutritionPerServing),
     perServing: isObject(value.perServing) ? normalizeNutrition(value.perServing) : undefined,
+    sugarAtLeast: value.sugarAtLeast === true,
     questions: textList(value.questions),
     questionDetails: Array.isArray(value.questionDetails) ? value.questionDetails.filter(q => isObject(q) && typeof q.question === 'string' && q.question.trim()).map(q => ({
       question: q.question,

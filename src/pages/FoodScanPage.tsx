@@ -1494,9 +1494,12 @@ export default function FoodScanPage() {
                         return (
                           <div key={label}>
                             <div className="flex items-baseline justify-between gap-2">
-                              <p className="text-sm font-bold text-ink">{label}</p>
+                              <p className="text-sm font-bold text-ink">
+                                {label}
+                                {label === 'Total sugar' && analysis.sugarAtLeast && ' (at least)'}
+                              </p>
                               <p className="shrink-0 text-sm font-extrabold text-ink">
-                                {projected === null ? 'Incomplete data' : `${projected} ${unit}`} 
+                                {projected === null ? 'Incomplete data' : `${label === 'Total sugar' && analysis.sugarAtLeast ? '≥ ' : ''}${projected} ${unit}`} 
                                 {target !== null && (
                                   <span className="font-semibold text-ink-soft"> / {target}</span>
                                 )}

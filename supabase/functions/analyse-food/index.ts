@@ -1290,34 +1290,71 @@ Deno.serve(async (req) => {
     const freeSugarItems = items.filter(x => x.per100g && x.per100g.freeSugar != null)
     const freeSugarTotal = freeSugarItems.reduce((sum, x) => sum + ((x.per100g!.freeSugar ?? 0) * x.grams!) / 100, 0)
     const freeSugarMissing = items.filter(x => x.per100g && x.per100g.freeSugar == null).length
-    // Free sugar must never exceed total sugar — cap at the sugar partial when
-    // both are known; when total sugar is incomplete, still cap at it.
     const sugarPartialKnown = sugarItems.length > 0
     const freeSugarPartialKnown = freeSugarItems.length > 0
-    const freeSugarCapped = freeSugarPartialKnown && sugarPartialKnown
-      ? Math.min(freeSugarTotal, sugarTotal)
-      : freeSugarPartialKnown ? freeSugarTotal : null
-    // Recipe-based free sugar fallback: sugar from known free-sugar recipe
-    // ingredients (added sugar, honey, syrups, sweetened milk, juice) when the
-    // dish reference lacks a free-sugar column. Derived, clearly labelled.
-    const FREE_SUGAR_INGREDIENTS = /sugar|syrup|honey|condensed milk|sweetened|kaya|jam|juice|soda|cordial/i
-    const freeSugarFromRecipe = items
-      .filter(x => FREE_SUGAR_INGREDIENTS.test(x.name) && x.per100g && x.per100g.sugar != null)
-      .reduce((sum, x) => sum + ((x.per100g!.sugar ?? 0) * x.grams!) / 100, 0)
     const sugarPartial = sugarPartialKnown && sugarMissing > 0
+
+    // WHO definition of free sugar: added sugars + sugars naturally present in
+    // honey, syrups, fruit/vegetable JUICES and fruit-juice concentrates.
+    // EXCLUDED: naturally occurring sugars in whole fruits, plain vegetables
+    // and plain milk (lactose). Sweetened condensed milk contributes only its
+    // ADDED sugar — its lactose is milk sugar, not free sugar.
+
+    // Confirmed-zero foods: whole fruits, plain vegetables, plain unsweetened
+    // milk. Their sugars are entirely naturally occurring.
+    const NATURAL_ONLY = /(apple|banana|pisang|orange|epal|fruit|papaya|watermelon|melon|mango|durian|pear|grape|guava|pineapple|vegetable|cucumber|salad|plain milk|milk(?!.*condensed)(?!.*sweetened))/i
+
+    // Added-sugar ingredient detector for recipe-based derivation.
+    const ADDED_SUGAR = /(sugar|gula|syrup|honey|kaya|jam|cordial|sweetened condensed)/i
+    // Fruit juice: WHO counts its sugars as free.
+    const JUICE = /(juice|jus)/i
+    // Sweetened milk drink: added sugar portion estimated at ~50% of its sugar
+    // (the rest is lactose) — conservative, clearly labelled as an estimate.
+    const SWEETENED_MILK = /(sweetened condensed milk|tek tarik|teh tarik|bubble tea|boba|milo|iced milo|coffee milk|kopi)/i
+
+    let freeSugarFromRecipe = 0
+    let freeSugarEvidence = false
+    for (const x of items) {
+      if (!x.per100g || x.per100g.sugar == null || !x.name) continue
+      const name = x.name
+      const contribution = ((x.per100g.sugar ?? 0) * x.grams!) / 100
+      if (ADDED_SUGAR.test(name)) {
+        // Table sugar/honey/syrup/jam/kaya: 100% free sugar.
+        freeSugarFromRecipe += contribution
+        freeSugarEvidence = true
+      } else if (JUICE.test(name)) {
+        // Fruit juice sugars are free sugars per WHO.
+        freeSugarFromRecipe += contribution
+        freeSugarEvidence = true
+      } else if (SWEETENED_MILK.test(name)) {
+        // ~50% of the sugar in sweetened milk drinks is added; the rest is
+        // lactose. Conservative documented estimate — never presented as exact.
+        freeSugarFromRecipe += contribution * 0.5
+        freeSugarEvidence = true
+      } else if (NATURAL_ONLY.test(name)) {
+        // Confirmed natural-only source: 0 g free sugar (distinguished from
+        // unavailable). Lactose in plain milk excluded per WHO.
+        freeSugarEvidence = true
+      }
+    }
+
     const freeSugarFinal = (() => {
-      // Free sugar requires positive evidence: a reference freeSugar value or
-      // recognised sweetened ingredients. Natural sugar (apple, milk) is NOT
-      // free sugar — absence of evidence stays null (unknown), never zero.
+      // Reference freeSugar values take priority when present.
       if (freeSugarPartialKnown) {
-        const base = sugarPartialKnown ? Math.min(freeSugarTotal, sugarTotal) : freeSugarTotal
-        return Math.max(base, Math.min(freeSugarFromRecipe, sugarPartialKnown ? sugarTotal : freeSugarFromRecipe))
+        // Cap ONLY against a complete, reliable total sugar. A partial total
+        // (some ingredients missing sugar data) must not truncate free sugar —
+        // the partial sum is "at least", not the true total.
+        if (sugarPartialKnown && !sugarPartial) return Math.min(freeSugarTotal, sugarTotal)
+        return freeSugarTotal
       }
-      if (freeSugarFromRecipe > 0) {
-        return sugarPartialKnown ? Math.min(freeSugarFromRecipe, sugarTotal) : freeSugarFromRecipe
-      }
+      // Recipe-derived: only when positive evidence exists.
+      if (freeSugarEvidence) return freeSugarFromRecipe
       return null
     })()
+
+    // Sugar display semantics: a partial sum is reported with its "at least"
+    // character rather than being presented as the complete total.
+    const sugarAtLeast = sugarPartial
 
     // ---- Step 4: deterministic validation engine ----
     // Checks plausibility of the computed result; inconsistencies are recorded
@@ -1368,6 +1405,7 @@ Deno.serve(async (req) => {
       // it a partial estimate, not unavailable). Free sugar derived per above,
       // capped at total sugar, labelled with its estimation method.
       sugar: sugarPartialKnown ? Math.round(sugarTotal * 10) / 10 : null,
+      sugarAtLeast,
       freeSugar: freeSugarFinal !== null ? Math.round(freeSugarFinal * 10) / 10 : null,
       sodium: completeNutrient('sodium') ? Math.round(totals.sodium) : null,
       protein: completeNutrient('protein') ? Math.round(totals.protein * 10) / 10 : null,
@@ -1382,8 +1420,10 @@ Deno.serve(async (req) => {
       partialNotes.push(...validationIssues.slice(0, 4))
       apiErrors.push(`${validationIssues.length} validation issue(s) detected`)
     }
-    if (sugarPartial) partialNotes.push(`Total sugar is a partial estimate: ${sugarMissing} ingredient(s) had no sugar reference; summed from the remaining matched references`)
-    if (freeSugarFinal !== null && freeSugarFromRecipe > 0) partialNotes.push('Free sugar estimated from recognised sweetened ingredients (added sugar/honey/syrup/sweetened milk/juice) — capped at total sugar')
+    if (sugarPartial) partialNotes.push(`Total sugar is a partial estimate ("at least ${Math.round(sugarTotal * 10) / 10} g"): ${sugarMissing} ingredient(s) had no sugar reference; summed from the remaining matched references`)
+    if (freeSugarFinal === 0 && freeSugarEvidence) partialNotes.push('Free sugar 0 g: all sugars in this meal are naturally occurring (whole fruit, vegetables or plain milk) — not free sugars per the WHO definition')
+    else if (freeSugarFinal != null && freeSugarFromRecipe > 0 && !freeSugarPartialKnown) partialNotes.push('Free sugar estimated from recognised sweetened ingredients (added sugar, honey, syrup, sweetened milk — lactose excluded) or fruit juice per the WHO definition')
+    else if (freeSugarFinal === null) partialNotes.push('Free sugar unavailable: no free-sugar reference and no identifiable sweetened ingredients — natural sugar is not counted as free sugar')
 
     const confidence = computeConfidence(
       items.map((it) => ({
