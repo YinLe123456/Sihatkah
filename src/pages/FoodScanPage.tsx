@@ -156,10 +156,9 @@ export default function FoodScanPage() {
   // Reference serving grams from the analysis serving label (e.g. "1 plate
   // (~350 g)") or the ingredient weights — used for unit/weight conversion.
   const referenceServingGrams = (() => {
-    const m = /(\d+)\s*g/.exec(analysis?.servingLabel ?? '')
-    if (m) return Number(m[1])
-    const total = (ingredients.reduce((sum, i) => sum + (Number(i.grams) || 0), 0))
-    return total > 0 ? total : 0
+    const weights = analysis?.ingredients ?? []
+    if (weights.length && weights.every(i => i.estimated_grams != null && i.estimated_grams > 0)) return weights.reduce((sum, i) => sum + (i.estimated_grams ?? 0), 0)
+    return 0
   })()
 
   // Household unit suggestions based on the detected food category/name.
@@ -171,6 +170,7 @@ export default function FoodScanPage() {
     if (cat === 'beverage') return [opt('cup', 240), opt('small cup', 180), opt('glass', 300), opt('bottle', 500)]
     if (cat === 'packaged_snack') return [opt('packet', ref || 60), opt('piece', 15), opt('half packet', Math.round((ref || 60) / 2)), opt('serving', ref || 40)]
     if (/rice|noodle|laksa|mee|kuey|biryani|porridge/.test(name)) return [opt('bowl', 350), opt('plate', 400), opt('half bowl', 175)]
+    if ((analysis?.ingredients.length ?? 0) > 1) return []
     if (/roti|bread|canai|toast|sandwich/.test(name)) return [opt('piece', 100), opt('slice', 40), opt('2 pieces', 200)]
     if (/egg|telur/.test(name)) return [opt('piece', 55), opt('2 eggs', 110)]
     if (/cake|dessert|ice cream|pudding/.test(name)) return [opt('slice', 90), opt('scoop', 70), opt('piece', 80)]
@@ -222,6 +222,7 @@ export default function FoodScanPage() {
         answers: options?.answers ?? null,
         editedIngredients: options?.editedIngredients ?? null,
         skipVision: options?.skipVision ?? false,
+        pickedRefs: options?.pickedRefs ?? null,
         foodName: options?.skipVision ? analysis?.foodName : null,
       })
       setAnalysis(result)

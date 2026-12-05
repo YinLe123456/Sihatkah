@@ -91,7 +91,7 @@ function visionSystemPrompt(answers?: Record<string, string> | null): string {
 For regional dishes (roti canai, nasi lemak, char kuey teow, laksa, nasi kandar, teh tarik, etc.):
 - Identify the DISH first and report it as food_name.
 - Decompose into components: the staple (e.g. one piece of flatbread for roti canai) plus ACCOMPANIMENTS (sauces, dhal, sambal, sugar) as SEPARATE ingredients, each with its own weight.
-- Sauces/dhal are typically 15-60 g each, not the weight of the whole plate.
+- Estimate sauce separately: a small dip differs from a full bowl. Count distinct bread pieces, not folds or torn fragments. Report total edible grams for all pieces and ask how many were consumed. Never assume the entire photographed meal was eaten.
 - Name components in SIMPLE ENGLISH (e.g. "wheat flatbread (roti canai)", "dhal gravy", "chili sambal", "white rice"), not Malay-only terms.
 
 Return ONLY valid JSON (no markdown) matching exactly:
@@ -728,9 +728,9 @@ async function usdaLookup(
       const originalMatch = isExactMatch(ingredientName, food.description)
       // Known simple foods and explicit equivalent query variants do not need
       // a second paid AI request; ambiguous composite foods require validation.
-      const canonical = /^(apple raw|apple|banana raw|banana|rice white cooked|rice cooked|egg hard boiled|egg cooked hard boiled|paratha|parotta|egg paratha|lentil curry|sambal|curry sauce|curry gravy)$/.test(q)
+      // const canonical = /^(apple raw|apple|banana raw|banana|rice white cooked|rice cooked|egg hard boiled|egg cooked hard boiled|paratha|parotta|egg paratha|lentil curry|sambal|curry sauce|curry gravy)$/.test(q)
       if (q === 'lentils cooked' && /dhal|dal|dahl/i.test(ingredientName)) continue
-      if (doVerify && !originalMatch && !canonical) {
+      if (doVerify && !originalMatch) {
         const suitability = await verifySuitability(ingredientName, food.description, `USDA ${food.dataType}`)
         if (!suitability.suitable) continue
       }
@@ -789,7 +789,7 @@ function computeConfidence(
     items.reduce((acc, it) => acc + (it.grams === null ? 0.2 : it.portionConfidence), 0) /
     totalCount
   const dataCompleteness =
-    items.reduce((acc, it) => acc + it.matchedNutrients / 8, 0) / totalCount
+    items.reduce((acc, it) => acc + Math.min(1, it.matchedNutrients / 11), 0) / totalCount
   const coverage = Math.min(matchedShare(totalCount, unmatchedCount, apiErrorCount), items.filter(it=>it.grams!==null && it.matchedNutrients>0).length/totalCount)
 
   const score =
@@ -1161,7 +1161,7 @@ Deno.serve(async (req) => {
         let matchedNutrients = 0
         for (const k of Object.keys(adjusted) as (keyof IngredientNutrients)[]) {
           const v = adjusted[k]
-          if (v !== null) {
+          if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
             totals[k] += (v * grams) / 100
             if (!covered.includes(k)) covered.push(k)
             matchedNutrients++
@@ -1200,7 +1200,7 @@ Deno.serve(async (req) => {
       const ing = vision.ingredients[i]
       let grams = gramsFor(ing)
       const explicitGrams = ing.estimated_grams == null && /\d{1,4}(\.\d+)?\s*g\b/.test(ing.portion_description)
-      let pConf = portionConfidenceFrom(ing.confidence, explicitGrams)
+      let pConf = body.skipVision ? portionConfidenceFrom(ing.confidence, explicitGrams) : Math.min(0.65, portionConfidenceFrom(ing.confidence, false))
       try {
         const local = i === stapleIndex && dishMatch ? dishMatch : regionalDishLookup(regionalRows,[ing.name])
         const lookupName = /roti canai|roti prata/i.test(vision.food_name) && /roti|flatbread|prata|paratha|parotta/i.test(ing.name) && !accompaniment.test(ing.name) ? vision.food_name : ing.name
@@ -1232,7 +1232,18 @@ Deno.serve(async (req) => {
           addContribution(ing.name, grams, manual, 0.9, pConf)
           continue
         }
-        const ref = local?.result ?? await usdaLookup(lookupName, true)
+        let ref = local?.result ?? await usdaLookup(lookupName, true)
+        // Only supplement missing sugar from a verified equivalent prepared food.
+        // Keep the primary reference intact; never use sugar from an unrelated dish.
+        if (local && ref && ref.per100g.sugar == null) {
+          try {
+            const secondary = await usdaLookup(lookupName, true)
+            if (secondary && secondary.per100g.sugar != null && secondary.per100g.carbs != null && ref.per100g.carbs != null && secondary.per100g.sugar <= ref.per100g.carbs && Math.abs(secondary.per100g.carbs - ref.per100g.carbs) <= 10 && secondary.per100g.fat != null && ref.per100g.fat != null && Math.abs(secondary.per100g.fat - ref.per100g.fat) <= 8) {
+              const verified = await verifySuitability(lookupName, secondary.source, 'USDA prepared food, sugar supplement')
+              if (verified.suitable) ref = {...ref, per100g:{...ref.per100g,sugar:secondary.per100g.sugar}, source:ref.source + '; sugar estimated from ' + secondary.source}
+            }
+          } catch { /* Missing sugar remains unknown if secondary lookup fails. */ }
+        }
         if (!ref) {
           unmatched.push(ing.name)
           partialNotes.push(`${ing.name}: no suitable reference data`)
@@ -1296,7 +1307,7 @@ Deno.serve(async (req) => {
       validationIssues.push('Computed totals contain implausible values')
 
     // ---- Step 4b: assemble result ----
-    const completeNutrient = (key: keyof IngredientNutrients) => covered.includes(key) && items.filter(x=>x.per100g && x.grams !== null).every(x=>x.per100g![key] !== null)
+    const completeNutrient = (key: keyof IngredientNutrients) => covered.includes(key) && items.filter(x=>x.per100g && x.grams !== null).every(x=>typeof x.per100g![key] === 'number' && Number.isFinite(x.per100g![key]))
     // kcal: when a matched reference lacks kcal but provides macros, derive
     // it (4/4/9 per g) so one kcal-null reference doesn't null the whole
     // estimate. Macros remain null when genuinely missing.
@@ -1349,14 +1360,25 @@ Deno.serve(async (req) => {
     const coverage = matchedCount / Math.max(1, vision.ingredients.length)
     const isPartial = coverage < 1 || unmatched.length > 0 || partialNotes.length > 0
     const prepUnknown = vision.cooking_method === 'unknown'
-    const uncertainty = isPartial || apiErrors.length > 0 || confidence.level === 'low' || prepUnknown ? 'high' : confidence.level === 'high' ? 'low' : 'medium'
+    if (!body.skipVision && confidence.level === 'high') { confidence.level = 'medium'; confidence.score = Math.min(confidence.score, 0.74) }
+    const uncertainty = vision.recognition_uncertainty === 'high' || isPartial || apiErrors.length > 0 || confidence.level === 'low' || prepUnknown ? 'high' : 'medium'
 
     // Follow-up questions the user should confirm (pieces, sauce amounts),
     // with structured metadata for the UI (affected ingredient, reason,
     // options). Questions arrive BEFORE results are finalised.
-    const confirmQuestions = vision.questions ?? []
+    const confirmQuestions = [...(vision.questions ?? [])]
     const questionDetails = (vision.question_details ?? []).filter(q =>
       q && typeof q.question === 'string' && q.question.trim()).slice(0, 4)
+
+    if (!body.skipVision && !body.answers && foodCategory !== 'packaged_snack') {
+      const q = { question: 'How much of the photographed meal did you actually eat?', ingredient: null, reason: 'A photo cannot establish consumed weight. Include the number of pieces and sauce amount in your answer.', options: ['All pictured food', 'About half of each component', 'Not sure'], affects: 'portion' }
+      if (questionDetails.length === 0) {
+        for (const question of confirmQuestions.slice(0, 3)) questionDetails.push({question, ingredient:null, reason:'Confirm the preparation or amount', options:['Not sure'], affects:'portion'})
+      }
+      if (questionDetails.length >= 4) questionDetails.pop()
+      questionDetails.push(q)
+      confirmQuestions.splice(0, confirmQuestions.length, ...questionDetails.map(x=>x.question))
+    }
 
     // Preparation/portion certainty: explicit data-quality signals beyond
     // match coverage. Vision-reported low portion confidence or an unknown
@@ -1381,6 +1403,8 @@ Deno.serve(async (req) => {
         ...partialNotes.slice(0, 3),
         ...(vision.cooking_method === 'unknown' ? ['Cooking method not identified'] : []),
         ...(items.some((it) => it.grams === null) ? ['Some portion weights could not be estimated'] : []),
+        ...(!body.skipVision ? ['Photo-based weights and recipe composition are estimates'] : []),
+        ...(nutrition.sugar === null ? ['Total sugar is missing from at least one reference'] : []),
         ...(vision.recognition_uncertainty === 'high' ? ['Food recognition was uncertain'] : []),
       ],
       /** True when only some components matched — UI must show "Partial Estimate". */
