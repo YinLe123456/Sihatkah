@@ -1,4 +1,4 @@
-import { CalendarDays, Home, Plus, Sparkles, User, X } from 'lucide-react'
+import { Home, Plus, Sparkles, User, UtensilsCrossed, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import type { LucideIcon } from 'lucide-react'
 
@@ -14,7 +14,7 @@ export interface NavItem {
  */
 export const navItems: NavItem[] = [
   { path: '/dashboard', label: 'Home', icon: Home },
-  { path: '/food', label: 'Food', icon: CalendarDays },
+  { path: '/food', label: 'Food', icon: UtensilsCrossed },
   { path: '/record', label: 'Record', icon: null },
   { path: '/insights', label: 'Insights', icon: Sparkles },
   { path: '/profile', label: 'Profile', icon: User },

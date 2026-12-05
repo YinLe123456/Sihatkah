@@ -9,6 +9,9 @@ import {
   ScanLine,
   Sparkles,
   Utensils,
+  Croissant,
+  Candy,
+  Apple,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import BottomNav from '../components/BottomNav'
@@ -16,6 +19,7 @@ import {
   useOnboarding,
 } from '../state/OnboardingContext'
 import { useRecords } from '../state/RecordsContext'
+import type { LucideIcon } from 'lucide-react'
 import type { DiaryRecord } from '../state/RecordsContext'
 import { useRecording } from '../state/RecordingContext'
 
@@ -99,6 +103,15 @@ function NutrientBar({
 }
 
 /** Lightweight food plate illustration for the hero. */
+/** Food-themed icon for a meal card, chosen from the meal title/category. */
+function foodIconFor(title: string): LucideIcon {
+  const t = title.toLowerCase()
+  if (/chocolate|candy|sweet|gula/.test(t)) return Candy
+  if (/apple|banana|fruit|pisang|epal|orange/.test(t)) return Apple
+  if (/cake|dessert|pastry|kuih|ice cream|biscuit|cookie/.test(t)) return Croissant
+  return Utensils
+}
+
 function FoodPlateIllustration() {
   return (
     <svg viewBox="0 0 140 100" className="block w-28 shrink-0" aria-hidden="true">
@@ -312,7 +325,7 @@ export default function FoodDiaryPage() {
                       className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-peach-50 text-lg font-extrabold text-peach-600"
                       aria-hidden="true"
                     >
-                      {meal.nutrition.kcal ?? '—'}
+                      {(() => { const I = foodIconFor(meal.title); return <I size={22} strokeWidth={2.2} /> })()}
                     </span>
                   )}
                   <div className="min-w-0 flex-1">
