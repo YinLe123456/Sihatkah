@@ -123,6 +123,7 @@ export default function FoodScanPage() {
   const [saveError, setSaveError] = useState<string | null>(null)
   const [scanId, setScanId] = useState(() => crypto.randomUUID())
 
+  const analysisInFlight = useRef(false)
   const cameraInputRef = useRef<HTMLInputElement>(null)
   const galleryInputRef = useRef<HTMLInputElement>(null)
 
@@ -189,6 +190,10 @@ export default function FoodScanPage() {
     const reader = new FileReader()
     reader.onload = () => {
       setImage(reader.result as string)
+      setErrorMsg(null)
+      setPickedRefs({})
+      setIngredients([])
+      setSaved(false)
       setScanId(crypto.randomUUID())
       setClarifications({})
       setPortion('one')
@@ -208,14 +213,16 @@ export default function FoodScanPage() {
     skipVision?: boolean
     pickedRefs?: Record<string, PickedReference> | null
   }) {
-    if (!image) return
+    if ((!image && !options?.skipVision) || analysisInFlight.current) return
+    analysisInFlight.current = true
+    const previousStep = step
     setSaveError(null)
     setStep('analysing')
     setStatusIndex(0)
     setErrorMsg(null)
     const tick = window.setInterval(() => setStatusIndex((i) => i + 1), 1200)
     try {
-      const compressed = options?.skipVision ? '' : await compressImage(image)
+      const compressed = options?.skipVision ? '' : await compressImage(image!)
       const result = await analyseMeal({
         imageDataUrl: compressed,
         consent: true,
@@ -243,9 +250,10 @@ export default function FoodScanPage() {
           ? err.message
           : 'Analysis failed. Please try again or enter the meal manually.'
       setErrorMsg(message)
-      setStep('capture') // back to photo with error + manual entry options
+      setStep(previousStep === 'results' || previousStep === 'clarifications' ? previousStep : 'capture')
     } finally {
       window.clearInterval(tick)
+      analysisInFlight.current = false
     }
   }
 
@@ -350,6 +358,10 @@ export default function FoodScanPage() {
 
   function resetAll() {
     setImage(null)
+    setErrorMsg(null)
+    setClarifications({})
+    setIngredients([])
+    setPickedRefs({})
     setScanId(crypto.randomUUID())
     setAnalysis(null)
     setStep('capture')
@@ -393,7 +405,10 @@ export default function FoodScanPage() {
         </div>
       </header>
 
-      <main className="flex flex-1 flex-col gap-5 px-6 pb-36 pt-2">
+      <main className="flex min-w-0 flex-1 flex-col gap-5 px-4 pb-36 pt-2 sm:px-6">
+        {errorMsg && step !== 'analysing' && (
+          <p role="alert" className="break-words rounded-2xl bg-red-50 px-4 py-3 text-sm font-bold text-red-700">{errorMsg}</p>
+        )}
         {step === 'capture' && (
           <>
             {/* Camera preview / image preview */}
@@ -606,11 +621,7 @@ export default function FoodScanPage() {
                     Analyse Meal
                   </span>
                 </Button>
-                {errorMsg && (
-                  <p role="alert" className="rounded-2xl bg-red-50 px-4 py-3 text-sm font-bold text-red-600">
-                    {errorMsg}
-                  </p>
-                )}
+
                 <Link
                   to="/diary"
                   className="min-h-11 text-center text-sm font-bold text-ink-soft"
@@ -622,36 +633,37 @@ export default function FoodScanPage() {
           </>
         )}
 
-        {step === 'analysing' && image && (
-          <section aria-label="Analysing your meal" className="rounded-card bg-white p-8 text-center shadow-card">
-            <div className="relative mx-auto h-28 w-28">
+        {step === 'analysing' && (
+          <section aria-label="Analysing your meal" className="min-w-0 rounded-card bg-white p-4 text-center shadow-card sm:p-8">
+            {image && <div className="relative mx-auto shrink-0 overflow-hidden rounded-2xl bg-ocean-50" style={{ width: 144, maxWidth: '100%', aspectRatio: '1 / 1' }}>
               <img
                 src={image}
                 alt="Meal being analysed"
-                className="h-28 w-28 rounded-2xl object-cover"
+                className="block rounded-2xl"
+                style={{ width: '100%', height: '100%', position: 'absolute', inset: 0, objectFit: 'contain' }}
               />
               <span
                 className="absolute inset-x-0 top-0 h-1 animate-pulse rounded-full bg-ocean-600"
-                style={{ animation: 'sheet-up 1.6s ease-in-out infinite alternate' }}
+                style={{ top: '50%' }}
                 aria-hidden="true"
               />
               <span
                 className="absolute inset-0 animate-pulse rounded-2xl ring-4 ring-ocean-600/40"
                 aria-hidden="true"
               />
-            </div>
-            <div className="mx-auto mt-5 flex items-center justify-center gap-2">
+            </div>}
+            <div className="mx-auto mt-5 flex min-w-0 items-center justify-center gap-2">
               <Sparkles size={20} strokeWidth={2} className="text-ocean-600" aria-hidden="true" />
               <p className="text-lg font-extrabold text-ink">Analysing your meal…</p>
             </div>
             <div
-              className="mx-auto mt-3 h-2 w-40 overflow-hidden rounded-full bg-hairline"
+              className="mx-auto mt-3 h-2 w-40 max-w-full overflow-hidden rounded-full bg-hairline"
               role="progressbar"
               aria-label="Analysis progress"
             >
               <div
                 className="h-2 rounded-full bg-ocean-600 transition-all duration-700"
-                style={{ width: `${Math.min(100, (statusIdx + 1) * 33)}%` }}
+                style={{ width: `${Math.min(85, (statusIdx + 1) * 28)}%` }}
               />
             </div>
             <p className="mt-3 text-base font-bold text-ink-soft" aria-live="polite">

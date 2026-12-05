@@ -109,6 +109,70 @@ export class FoodAnalysisError extends Error {
   }
 }
 
+// Validate runtime JSON before the page renders it. Missing nutrient values are
+// unknown, never zero; an entirely missing nutrition object is a server error.
+const nutrientKeys = ['kcal', 'carbs', 'sugar', 'protein', 'fat', 'fibre', 'sodium', 'satfat', 'transfat', 'dietChol', 'freeSugar'] as const
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const textList = (v: unknown): string[] => Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
+const numberOrNull = (v: unknown): number | null => typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null
+const textOr = (v: unknown, fallback: string): string => typeof v === 'string' && v.trim() ? v : fallback
+
+function normalizeNutrition(v: Record<string, unknown>): Nutrition {
+  return Object.fromEntries(nutrientKeys.map(key => [key, numberOrNull(v[key])])) as unknown as Nutrition
+}
+
+export function validateFoodAnalysis(value: unknown): FoodAnalysis {
+  if (!isObject(value) || typeof value.foodName !== 'string' || !value.foodName.trim() || !Array.isArray(value.ingredients) || value.ingredients.length === 0 || !value.ingredients.every(i => isObject(i) && typeof i.name === 'string' && i.name.trim())) {
+    throw new FoodAnalysisError('Could not interpret the photo. Try a clearer shot or enter the meal manually.', true)
+  }
+  if (!isObject(value.nutritionPerServing) || !nutrientKeys.some(key => Object.prototype.hasOwnProperty.call(value.nutritionPerServing, key))) {
+    throw new FoodAnalysisError('The analysis service returned an incomplete nutrition response. Please retry later or enter the meal manually.', true)
+  }
+  const result = value as unknown as FoodAnalysis
+  return {
+    ...result,
+    foodName: result.foodName.trim(),
+    servingLabel: textOr(value.servingLabel, 'Estimated portion'),
+    cookingMethod: textOr(value.cookingMethod, 'unknown'),
+    ingredients: value.ingredients.map(i => ({
+      name: i.name,
+      portion_description: textOr(i.portion_description, 'unknown'),
+      estimated_grams: numberOrNull(i.estimated_grams) || null,
+      confidence: i.confidence === 'high' || i.confidence === 'medium' ? i.confidence : 'low',
+    })),
+    nutritionPerServing: normalizeNutrition(value.nutritionPerServing),
+    perServing: isObject(value.perServing) ? normalizeNutrition(value.perServing) : undefined,
+    questions: textList(value.questions),
+    questionDetails: Array.isArray(value.questionDetails) ? value.questionDetails.filter(q => isObject(q) && typeof q.question === 'string' && q.question.trim()).map(q => ({
+      question: q.question,
+      ingredient: typeof q.ingredient === 'string' ? q.ingredient : null,
+      reason: textOr(q.reason, 'Affects the estimate'),
+      options: textList(q.options),
+      affects: textOr(q.affects, 'reference'),
+    })) : [],
+    sources: textList(value.sources),
+    alternativeNames: textList(value.alternativeNames),
+    uncertaintyReasons: textList(value.uncertaintyReasons),
+    unmatchedIngredients: textList(value.unmatchedIngredients),
+    apiErrors: textList(value.apiErrors),
+    partialNotes: textList(value.partialNotes),
+    itemBreakdown: Array.isArray(value.itemBreakdown) ? value.itemBreakdown.filter(b => isObject(b) && typeof b.name === 'string').map(b => ({
+      ...b,
+      name: b.name,
+      weightUsedG: numberOrNull(b.weightUsedG),
+      source: typeof b.source === 'string' ? b.source : null,
+      kcalContribution: numberOrNull(b.kcalContribution),
+      per100g: isObject(b.per100g) ? normalizeNutrition(b.per100g) : null,
+    })) : [],
+    matchedIngredients: numberOrNull(value.matchedIngredients) ?? 0,
+    totalIngredients: numberOrNull(value.totalIngredients) ?? value.ingredients.length,
+    confidence: isObject(value.confidence) && ['low', 'medium', 'high'].includes(String(value.confidence.level)) ? result.confidence : undefined,
+    uncertainty: value.uncertainty === 'low' || value.uncertainty === 'medium' ? value.uncertainty : 'high',
+    disclaimer: textOr(value.disclaimer, 'Nutrition estimates are approximate; missing values are not zero.'),
+    model: textOr(value.model, 'unknown'),
+  }
+}
+
 const MAX_ATTEMPTS = 1 // avoid duplicate paid requests; users may retry explicitly
 
 /**
@@ -156,13 +220,7 @@ export async function analyseMeal(options: {
       headers: { Authorization: `Bearer ${token}` },
     })
     if (!error) {
-      const result = data as FoodAnalysis
-      if (result && Array.isArray(result.ingredients)) return result
-      lastError = new FoodAnalysisError(
-        'Could not interpret the photo. Try a clearer shot or enter the meal manually.',
-        false,
-      )
-      break
+      return validateFoodAnalysis(data)
     }
     const ctx = (error as unknown as { context?: Response }).context
     const detail = ctx && typeof ctx.json === 'function' ? await ctx.clone().json().catch(()=>null) : null
@@ -187,9 +245,9 @@ export async function analyseMeal(options: {
  * stay null (missing data is never treated as zero).
  */
 export function scaleNutrition(nutrition: Nutrition, multiplier: number): Nutrition {
-  const scale = (v: number | null) => (v === null ? null : Math.round(v * multiplier * 10) / 10)
+  const scale = (v: number | null | undefined) => (numberOrNull(v) === null ? null : Math.round(v! * multiplier * 10) / 10)
   return {
-    kcal: nutrition.kcal === null ? null : Math.round(nutrition.kcal * multiplier),
+    kcal: numberOrNull(nutrition.kcal) === null ? null : Math.round(nutrition.kcal! * multiplier),
     carbs: scale(nutrition.carbs),
     sugar: scale(nutrition.sugar),
     protein: scale(nutrition.protein),

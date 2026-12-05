@@ -948,7 +948,6 @@ Deno.serve(async (req) => {
     mode?: 'analyse' | 'search' | 'barcode'
     query?: string
     barcode?: string
-    query?: string
   }
   try {
     body = await req.json()
@@ -1367,7 +1366,7 @@ Deno.serve(async (req) => {
     // with structured metadata for the UI (affected ingredient, reason,
     // options). Questions arrive BEFORE results are finalised.
     const confirmQuestions = [...(vision.questions ?? [])]
-    const questionDetails = (vision.question_details ?? [])
+    const questionDetails = (Array.isArray(vision.question_details) ? vision.question_details : [])
       .filter((q) => q && typeof q.question === 'string' && q.question.trim())
       .slice(0, 4)
       .map((q) => ({
@@ -1407,6 +1406,7 @@ Deno.serve(async (req) => {
       servingLabel: vision.serving_label,
       cookingMethod: vision.cooking_method,
       ingredients: vision.ingredients,
+      nutritionPerServing: nutrition,
       questions: confirmQuestions,
       questionDetails,
       preparationCertainty,
