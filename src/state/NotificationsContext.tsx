@@ -69,7 +69,10 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     if (!userId) return
     void supabase
       .from('notification_states')
-      .upsert({ user_id: userId, alert_key: alertKey, state })
+      .upsert(
+        { user_id: userId, alert_key: alertKey, state },
+        { onConflict: 'user_id,alert_key' },
+      )
       .then(({ error }) => {
         if (error) window.alert('Notification status could not be saved. Please retry.')
       })
