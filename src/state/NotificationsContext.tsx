@@ -63,12 +63,16 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     }
   }, [userId])
 
-  /** Persist an alert marker; ignores failures (derived alerts regenerate). */
+  /** Persist an alert marker; failures surface an alert (markers are the only
+   *  record of read/dismissed state — they must not be silently dropped). */
   function persistState(alertKey: string, state: 'read' | 'dismissed') {
     if (!userId) return
     void supabase
       .from('notification_states')
       .upsert({ user_id: userId, alert_key: alertKey, state })
+      .then(({ error }) => {
+        if (error) window.alert('Notification status could not be saved. Please retry.')
+      })
   }
 
   const notifications = useMemo<AppNotification[]>(() => {
