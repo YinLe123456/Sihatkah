@@ -1175,6 +1175,8 @@ Deno.serve(async (req) => {
           source: ref.source,
           kcalContribution:
             adjusted.kcal === null ? null : Math.round((adjusted.kcal * grams) / 100),
+          sodiumContribution:
+            adjusted.sodium === null ? null : Math.round((adjusted.sodium * grams) / 100),
           weightUsedG: grams,
           per100g: adjusted,
         })
@@ -1188,6 +1190,7 @@ Deno.serve(async (req) => {
           matchedNutrients: 0,
           source: ref.source,
           kcalContribution: null,
+          sodiumContribution: null,
           weightUsedG: null,
           per100g: null,
         })

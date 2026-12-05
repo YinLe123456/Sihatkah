@@ -85,6 +85,7 @@ export interface FoodAnalysis {
     weightUsedG: number | null
     source: string | null
     kcalContribution: number | null
+    sodiumContribution?: number | null
     per100g: Nutrition | null
   }>
   /** Composite confidence (match quality × portion certainty × completeness). */
@@ -166,6 +167,7 @@ export function validateFoodAnalysis(value: unknown): FoodAnalysis {
       weightUsedG: numberOrNull(b.weightUsedG),
       source: typeof b.source === 'string' ? b.source : null,
       kcalContribution: numberOrNull(b.kcalContribution),
+      sodiumContribution: numberOrNull(b.sodiumContribution),
       per100g: isObject(b.per100g) ? normalizeNutrition(b.per100g) : null,
     })) : [],
     matchedIngredients: numberOrNull(value.matchedIngredients) ?? 0,

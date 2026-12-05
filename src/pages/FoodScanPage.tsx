@@ -1223,6 +1223,7 @@ export default function FoodScanPage() {
                               {b.name} — {b.weightUsedG ?? '?'} g · {b.source ?? 'no reference'}
                               {b.per100g?.kcal != null && ` · ${(b.per100g.kcal).toFixed(0)} kcal/100g`}
                               {b.per100g?.sodium != null && ` · ${b.per100g.sodium.toFixed(0)} mg sodium/100g`}
+                              {b.sodiumContribution != null && ` · contributes ${b.sodiumContribution} mg sodium`}
                               {b.kcalContribution != null && ` · ${Math.round(b.kcalContribution)} kcal`}
                             </li>
                           ))}
