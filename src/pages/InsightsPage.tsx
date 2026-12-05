@@ -8,16 +8,6 @@ import {
   TestTube2,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-  ReferenceLine,
-} from 'recharts'
 import { Link } from 'react-router-dom'
 import Logo from '../components/Logo'
 import { useOnboarding } from '../state/OnboardingContext'
@@ -37,7 +27,7 @@ const rangeLabels: Record<Exclude<RangeKey, 'custom'>, string> = {
 }
 
 function dateRange(range: RangeKey, customDays: number) {
-  const days = range === '30d' ? 30 : range === '3m' ? 90 : range === '6m' ? 180 : range === '12m' ? 365 : range === 'custom' ? customDays : range === 'today' ? 1 : 7
+  const days = range === 'today' ? 1 : range === '30d' ? 30 : range === '3m' ? 90 : range === '6m' ? 180 : range === '12m' ? 365 : range === 'custom' ? customDays : 7
   const end = new Date()
   const start = new Date()
   start.setDate(start.getDate() - (days - 1))
@@ -47,56 +37,67 @@ function dateRange(range: RangeKey, customDays: number) {
 }
 
 function inRange(record: DiaryRecord, start: string, end: string) {
-  return record.date >= start && record.date <= end
+  const date = record.date.slice(0, 10)
+  return date >= start && date <= end
 }
 
-/** Line/area chart card. */
-function TrendChart({
-  title,
-  unit,
-  data,
-  color = '#35658F',
-  target,
-}: {
+/** Explicit SVG viewport avoids responsive-container measurement and global SVG CSS issues. */
+function TrendChart({ title, unit, data, color = '#35658F', target }: {
   title: string
   unit: string
   data: { label: string; value: number | null }[]
   color?: string
   target?: number | null
 }) {
-  const hasAnyValue = data.some((d) => d.value !== null)
+  const valid = data.filter((d): d is { label: string; value: number } => d.value !== null && Number.isFinite(d.value))
+  const safeTarget = target != null && Number.isFinite(target) ? target : null
+  const values = valid.map(d => d.value)
+  if (safeTarget !== null) values.push(safeTarget)
+  const min = values.length ? Math.min(...values) : 0
+  const max = values.length ? Math.max(...values) : 1
+  const pad = Math.max((max - min) * 0.15, Math.abs(max) * 0.05, 0.5)
+  const low = Math.max(0, min - pad)
+  const high = Math.max(low + 0.1, max + pad)
+  const W = 360, H = 188, left = 46, right = 344, top = 14, bottom = 150
+  const x = (i: number) => data.length <= 1 ? (left + right) / 2 : left + (right - left) * i / (data.length - 1)
+  const y = (v: number) => bottom - (v - low) / (high - low) * (bottom - top)
+  const ticks = Array.from({length: 5}, (_, i) => low + (high-low)*i/4)
+  const labelIndices = new Set(Array.from({length: Math.min(5, data.length)}, (_, i) => Math.round(i * (data.length - 1) / Math.max(1, Math.min(5, data.length)-1))))
+  const segments: string[] = []
+  let current: string[] = []
+  data.forEach((d,i) => {
+    if (d.value === null || !Number.isFinite(d.value)) {
+      if (current.length > 1) segments.push(current.join(' '))
+      current = []
+    } else current.push(`${x(i)},${y(d.value)}`)
+  })
+  if (current.length > 1) segments.push(current.join(' '))
+  const fmt = (v: number) => Number(v.toFixed(1)).toLocaleString('en-GB')
   return (
-    <div className="rounded-card bg-white p-4 shadow-card">
-      <div className="mb-2 flex items-baseline justify-between">
+    <div className="min-w-0 rounded-card bg-white p-4 shadow-card">
+      <div className="mb-2 flex items-baseline justify-between gap-2">
         <h3 className="text-sm font-extrabold text-ink">{title}</h3>
-        <span className="text-xs font-bold text-ink-soft">{unit}</span>
+        <span className="shrink-0 text-xs font-bold text-ink-soft">{unit}</span>
       </div>
-      <div className="h-36">
-        {hasAnyValue ? (
-        <ResponsiveContainer width="100%" height="100%">
-          <AreaChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: -18 }}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
-            <XAxis dataKey="label" tick={{ fontSize: 10, fill: '#64748B', fontWeight: 700 }} />
-            <YAxis tick={{ fontSize: 10, fill: '#64748B' }} />
-            <Tooltip
-              contentStyle={{ borderRadius: 12, border: '1px solid #E5E7EB', fontSize: 12, fontWeight: 700 }}
-              formatter={(v) => [`${String(v)} ${unit}`, title]}
-            />
-            {target != null && <ReferenceLine y={target} stroke="#F2C5AC" strokeDasharray="6 4" />}
-            <Area type="monotone" dataKey="value" stroke={color} fill={color} fillOpacity={0.15} strokeWidth={2.5} dot={{ r: 4, fill: color, strokeWidth: 0 }} activeDot={{ r: 6 }} isAnimationActive={false} />
-          </AreaChart>
-        </ResponsiveContainer>
-        ) : (
-          <div className="flex h-full items-center justify-center" role="status">
-            <p className="text-sm font-bold text-ink-soft">
-              No readings in this period yet — record one and the trend will appear.
-            </p>
-          </div>
-        )}
-      </div>
-      {target != null && (
-        <p className="text-[11px] font-bold text-ink-soft">Dashed line: your target reference</p>
-      )}
+      {valid.length ? <>
+        <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H}
+          style={{ display: 'block', width: '100%', height: `${H}px`, maxWidth: '100%' }}
+          role="img" aria-label={`${title}: ${valid.length} plotted values, latest ${fmt(valid[valid.length-1].value)} ${unit}`}>
+          {ticks.map((v,i) => <g key={i}>
+            <line x1={left} x2={right} y1={y(v)} y2={y(v)} stroke="#E5E7EB" strokeDasharray="3 3" />
+            <text x={left-6} y={y(v)+3} textAnchor="end" fontSize="10" fill="#64748B">{fmt(v)}</text>
+          </g>)}
+          <line x1={left} x2={right} y1={bottom} y2={bottom} stroke="#94A3B8" />
+          <line x1={left} x2={left} y1={top} y2={bottom} stroke="#94A3B8" />
+          {safeTarget !== null && <line x1={left} x2={right} y1={y(safeTarget)} y2={y(safeTarget)} stroke="#C2703D" strokeDasharray="6 4" />}
+          {segments.map((points,i) => <polyline key={i} points={points} fill="none" stroke={color} strokeWidth="2.5" strokeLinejoin="round" />)}
+          {data.map((d,i) => d.value !== null && Number.isFinite(d.value) ? <circle key={i} cx={x(i)} cy={y(d.value)} r="4.5" fill={color} stroke="white" strokeWidth="1"><title>{d.label}: {fmt(d.value)} {unit}</title></circle> : null)}
+          {data.map((d,i) => labelIndices.has(i) ? <text key={i} x={x(i)} y={bottom+16} textAnchor={i===0 && data.length>1 ? 'start' : i===data.length-1 && data.length>1 ? 'end' : 'middle'} fontSize="10" fill="#64748B">{d.label}</text> : null)}
+        </svg>
+        <p className="text-xs font-bold text-ink-soft">Latest plotted value: {fmt(valid[valid.length-1].value)} {unit} · {valid[valid.length-1].label}</p>
+        <details className="mt-2 text-xs text-ink-soft"><summary className="cursor-pointer font-bold">View plotted values</summary><ul className="mt-2 space-y-1">{valid.map((d,i) => <li key={i}>{d.label}: {fmt(d.value)} {unit}</li>)}</ul></details>
+      </> : <div className="flex min-h-36 items-center justify-center text-center" role="status"><p className="text-sm font-bold text-ink-soft">No readings in this period. Select a longer date range to view earlier records.</p></div>}
+      {valid.length > 0 && safeTarget !== null && <p className="text-[11px] font-bold text-ink-soft">Dashed line: your target reference</p>}
     </div>
   )
 }
@@ -142,9 +143,9 @@ export default function InsightsPage() {
   const [summary, setSummary] = useState<string | null>(null)
   const [generating, setGenerating] = useState(false)
 
-  const { start, end, days } = useMemo(() => dateRange(range, customDays), [range, customDays])
+  const { start, end, days } = dateRange(range, customDays)
 
-  const rangeRecords = records.filter((r) => inRange(r, start, end))
+  const rangeRecords = records.filter((r) => inRange(r, start, end)).sort((a,b) => `${b.date}T${b.time}`.localeCompare(`${a.date}T${a.time}`))
   const glucose = rangeRecords.filter((r) => r.category === 'glucose' && r.value)
   const bp = rangeRecords.filter((r) => r.category === 'bloodPressure' && r.value)
   const lipids = rangeRecords.filter((r) => r.category === 'cholesterol' && r.lipidPanel)
@@ -159,7 +160,7 @@ export default function InsightsPage() {
   const avg = (list: number[]) =>
     list.length ? Math.round((list.reduce((a, b) => a + b, 0) / list.length) * 10) / 10 : null
 
-  const glucoseValues = glucose.map((g) => (g.unit === 'mg/dL' ? Number(g.value)/18.0182 : Number(g.value))).filter((v) => !Number.isNaN(v))
+  const glucoseValues = glucose.map((g) => (g.unit === 'mg/dL' ? Number(g.value)/18.0182 : Number(g.value))).filter((v) => Number.isFinite(v))
   const glucoseAvg = avg(glucoseValues)
   const glucoseLatest = glucose[0]
   // Blood pressure: separate systolic/diastolic series — never combined into
@@ -189,13 +190,16 @@ export default function InsightsPage() {
     list: DiaryRecord[],
     extract: (r: DiaryRecord) => number | null,
   ): { label: string; value: number | null }[] {
+    if (range === 'today') return [...list].sort((a,b) => a.time.localeCompare(b.time)).map(r => { const v = extract(r); return { label: r.time.slice(0,5), value: v !== null && Number.isFinite(v) ? v : null } })
     const monthly = days > 60
     const buckets: Record<string, number[]> = {}
     const now = new Date(`${end}T00:00:00`)
     if (monthly) {
-      for (let i = Math.ceil(days / 30) - 1; i >= 0; i--) {
-        const d = new Date(now)
-        d.setMonth(d.getMonth() - i)
+      const first = new Date(`${start}T00:00:00`)
+      first.setDate(1)
+      const last = new Date(now)
+      last.setDate(1)
+      for (const d = new Date(first); d <= last; d.setMonth(d.getMonth() + 1)) {
         buckets[`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`] = []
       }
     } else {
@@ -207,7 +211,7 @@ export default function InsightsPage() {
       }
     }
     for (const r of list) {
-      const key = monthly ? r.date.slice(0, 7) : r.date
+      const key = monthly ? r.date.slice(0, 7) : r.date.slice(0,10)
       if (buckets[key]) {
         const v = extract(r)
         if (v !== null && Number.isFinite(v)) buckets[key].push(v)
@@ -442,7 +446,7 @@ export default function InsightsPage() {
                 label="Latest glucose"
                 value={glucoseLatest?.value ? String(glucoseLatest.unit === 'mg/dL' ? Math.round(Number(glucoseLatest.value)/18.0182*10)/10 : glucoseLatest.value) : 'No data'}
                 unit="mmol/L"
-                when={glucoseLatest ? glucoseLatest.time : '—'}
+                when={glucoseLatest ? `${glucoseLatest.date} · ${glucoseLatest.time}` : '—'}
                 sample={glucoseValues.length}
               />
               <StatCard
@@ -450,7 +454,7 @@ export default function InsightsPage() {
                 label="Latest blood pressure"
                 value={bpLatest?.value && bpLatest.value.includes('/') ? bpLatest.value : 'No blood pressure recorded'}
                 unit="mmHg"
-                when={bpLatest ? bpLatest.time : '—'}
+                when={bpLatest ? `${bpLatest.date} · ${bpLatest.time}` : '—'}
                 sample={bpPairs.length}
               />
               <StatCard icon={Droplet} label="Average glucose" value={glucoseAvg !== null ? String(glucoseAvg) : '—'} unit="mmol/L" when="range average" sample={glucoseValues.length} />
@@ -461,31 +465,12 @@ export default function InsightsPage() {
                 <TrendChart title="Blood glucose trend" unit="mmol/L" data={glucoseSeries} />
                 <TrendChart title="Blood pressure — systolic" unit="mmHg" data={bpSeries} color="#4a7ba6" />
                 <TrendChart title="Blood pressure — diastolic" unit="mmHg" data={bpDiaSeries} color="#8a6fb8" />
-                {range === 'today' && (
-                  <section aria-label="Today's readings" className="rounded-card bg-white p-4 shadow-card">
-                    <h3 className="text-sm font-extrabold text-ink">Today&apos;s readings</h3>
-                    {glucose.length === 0 && bp.length === 0 && (
-                      <p className="mt-1 text-sm text-ink-soft">No readings recorded today yet.</p>
-                    )}
-                    <ul className="mt-2 flex flex-col gap-1.5">
-                      {[...glucose, ...bp].sort((a, b) => b.time.localeCompare(a.time)).map((r) => (
-                        <li key={r.id} className="text-sm text-ink">
-                          <span className="font-extrabold">{r.time}</span>{' '}
-                          {r.category === 'glucose'
-                            ? `Blood glucose ${r.value} ${r.unit ?? 'mmol/L'}`
-                            : `Blood pressure ${r.value} mmHg`}
-                        </li>
-                      ))}
-                    </ul>
-                  </section>
-                )}
               </>
             ) : (
               <div className="rounded-card bg-white p-6 text-center shadow-card">
                 <p className="text-base font-extrabold text-ink">No glucose or blood pressure records in this period</p>
                 <p className="mx-auto mt-1 max-w-xs text-sm leading-snug text-ink-soft">
-                  Record a reading from the dashboard (Record → Scan Device or Manual Entry) and
-                  your glucose and blood pressure trends will appear here.
+                  Select a longer date range to view older readings, or record a new measurement from the Dashboard.
                 </p>
               </div>
             )}
@@ -508,8 +493,7 @@ export default function InsightsPage() {
               </>
             )}
             <p className="text-xs font-bold text-ink-soft">
-              Missing days are left blank. Trends describe your records
-              only.
+              Missing days are left blank. Longer ranges show averages per day or month; Today shows individual readings. Trends describe your records only.
             </p>
           </section>
         )}
