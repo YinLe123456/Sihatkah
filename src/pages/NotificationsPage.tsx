@@ -65,7 +65,7 @@ export default function NotificationsPage() {
           >
             &larr;
           </button>
-          <Logo size="sm" showWordmark={false} />
+          <Logo size="sm" showWordmark={true} />
           <span className="h-12 w-12" aria-hidden="true" />
         </div>
         <div className="mt-3 flex items-center justify-between">

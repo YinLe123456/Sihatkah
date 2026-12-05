@@ -156,7 +156,7 @@ export default function MedicationPage() {
           >
             <ChevronLeft size={26} strokeWidth={2.2} aria-hidden="true" />
           </Link>
-          <Logo size="sm" showWordmark={false} />
+          <Logo size="sm" showWordmark={true} />
           <button
             type="button"
             aria-label="Add medication"

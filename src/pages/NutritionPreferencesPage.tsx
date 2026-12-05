@@ -127,7 +127,7 @@ export default function NutritionPreferencesPage() {
           >
             <ChevronLeft size={26} strokeWidth={2.2} aria-hidden="true" />
           </Link>
-          <Logo size="sm" showWordmark={false} />
+          <Logo size="sm" showWordmark={true} />
           <span className="h-12 w-12" aria-hidden="true" />
         </div>
         <div className="mt-3">

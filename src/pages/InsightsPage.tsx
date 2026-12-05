@@ -336,7 +336,7 @@ export default function InsightsPage() {
     <div className="app-shell flex min-h-dvh flex-col">
       <header className="bg-cream px-6 pb-3" style={{ paddingTop: 'max(env(safe-area-inset-top), 16px)' }}>
         <div className="flex items-center justify-center">
-          <Logo size="sm" showWordmark={false} />
+          <Logo size="sm" showWordmark={true} />
         </div>
         <div className="mt-3">
           <h1 className="text-2xl font-extrabold text-ink">Health Insights</h1>
