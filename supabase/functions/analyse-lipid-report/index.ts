@@ -121,9 +121,7 @@ Deno.serve(async (req: Request) => {
             model: ILMU_VISION_MODEL,
             messages: [
               { role: 'system', content: textPrompt },
-              { role: 'user', content: 'Extract the lipid panel from this blood test report text:
-
-' + reportText },
+              { role: 'user', content: 'Extract the lipid panel from this blood test report text:\n\n' + reportText },
             ],
             max_tokens: 600,
             temperature: 0,
