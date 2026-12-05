@@ -201,13 +201,13 @@ export function RecordsProvider({ children }: { children: ReactNode }) {
           record.category === 'cholesterol'
             ? record.lipidPanel ?? null
             : record.nutrition ?? null
-        const { error } = await supabase.from('health_records').insert({
+        const { data, error } = await supabase.from('health_records').insert({
           id, user_id:userId, category:record.category, title:record.title,
           recorded_date:record.date, recorded_time:record.time, value:record.value ?? null,
           unit:record.unit ?? null, description:record.description, context:record.context ?? null,
           method:record.method, nutrition:nutritionJson,
-        })
-        if (error) { console.error('[records] insert failed:',error.message); return false }
+        }).select('id,user_id')
+        if (error || !data?.some(row => row.id === id && row.user_id === userId)) { console.error('[records] insert not confirmed:',error?.message ?? 'No matching saved row'); return false }
         setRecords(prev=>[{...record,id},...prev])
         return true
       },

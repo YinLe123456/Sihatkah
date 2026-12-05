@@ -37,6 +37,7 @@ export interface RecordDraft {
   unit?: string
   description: string
   context?: string
+  date?: string
   time: string
   method: 'voice' | 'manual' | 'ai'
   /** Guideline-based assessment from the device scanner (glucose/BP/etc). */
@@ -71,9 +72,10 @@ export type SheetStep = 'options' | 'scan-type' | 'device-select' | 'lipid-repor
 interface RecordBottomSheetProps {
   open: boolean
   onClose: () => void
+  defaultDate?: string
   /** When provided, the sheet edits this record; otherwise it creates a new one. */
   editRecord?: (RecordDraft & { id: string }) | undefined
-  onSave?: (data: RecordDraft) => void
+  onSave?: (data: RecordDraft) => Promise<boolean>
   /** Called when the user records a scheduled medication intake. */
 }
 
@@ -102,6 +104,7 @@ export default function RecordBottomSheet({
   open,
   onClose,
   editRecord,
+  defaultDate,
   onSave,
   initialStep,
 }: RecordBottomSheetProps & { initialStep?: SheetStep }) {
@@ -119,7 +122,7 @@ export default function RecordBottomSheet({
   const [value, setValue] = useState(editRecord?.category === 'bloodPressure' ? (editRecord.value ?? '').split('/')[0] : editRecord?.value ?? '')
   const [value2, setValue2] = useState(editRecord?.category === 'bloodPressure' ? (editRecord.value ?? '').split('/')[1] ?? '' : '')
   const [pulse, setPulse] = useState('')
-  const [date, setDate] = useState(todayIso())
+  const [date, setDate] = useState(editRecord?.date ?? defaultDate ?? todayIso())
   const [description, setDescription] = useState(editRecord?.description ?? '')
   const [context, setContext] = useState(editRecord?.context ?? '')
   const [time, setTime] = useState(editRecord?.time ?? nowTime())
@@ -146,6 +149,7 @@ export default function RecordBottomSheet({
   const [transcript, setTranscript] = useState('')
   const [missingInfo, setMissingInfo] = useState<string[]>([])
   const [voiceError, setVoiceError] = useState('')
+  const [saving, setSaving] = useState(false)
   const [voiceConsent, setVoiceConsent] = useState(false)
   const [voiceRecords, setVoiceRecords] = useState<VoiceRecord[]>([])
   const [voiceUnit,setVoiceUnit] = useState(editRecord?.unit === 'mg/dL' ? 'mg/dL' : 'mmol/L')
@@ -205,7 +209,7 @@ export default function RecordBottomSheet({
       setContext(editRecord?.context ?? '')
       setNutrition(editRecord?.nutrition)
       setTime(editRecord?.time ?? nowTime())
-      setDate(todayIso())
+      setDate(editRecord?.date ?? defaultDate ?? todayIso())
       setMethod(editRecord?.method ?? 'manual')
       setVoiceConsent(false)
       setVoiceRecords([])
@@ -321,8 +325,10 @@ export default function RecordBottomSheet({
     } catch (err) { if (run === generation.current) {setVoiceError(err instanceof Error ? err.message : 'Transcription failed.'); setPhase('idle')} }
   }
 
-  function handleSubmit(event: FormEvent) {
+  async function handleSubmit(event: FormEvent) {
     event.preventDefault()
+    if (saving) return
+    if (!date || !time) { setVoiceError('Choose a date and time.'); return }
     const catMeta = categoryOptions.find((c) => c.id === category)
     let finalValue = needsValue ? value : undefined
     let finalUnit: string | undefined = needsValue ? selectedCategory?.unit : undefined
@@ -412,7 +418,10 @@ export default function RecordBottomSheet({
       finalTitle = title || 'Lipid panel'
     }
 
-    onSave?.({
+    setSaving(true)
+    try {
+    const ok = await onSave?.({
+      date,
       category,
       title: finalTitle,
       value: finalValue,
@@ -430,7 +439,9 @@ export default function RecordBottomSheet({
             ? ({ assessment } as unknown as RecordDraft['nutrition'])
             : undefined,
     })
-    onClose()
+    if (ok) onClose()
+    else setVoiceError('Record could not be saved. Please retry.')
+    } catch { setVoiceError('Record could not be saved. Please retry.') } finally { setSaving(false) }
   }
 
   const timerLabel = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
@@ -705,18 +716,16 @@ export default function RecordBottomSheet({
           open={true}
           device={(deviceScan ?? 'glucose') as DeviceType}
           onClose={() => setDeviceScan(null)}
-          onSave={(data) => {
+          onSave={async (data) => {
             // Assessment travels as structured data inside nutrition JSON —
             // never appended to the description (prevents duplicated text).
             const assessment = data.assessment
-            onSave?.({
+            return (await onSave?.({
               ...data,
               category: data.category === 'thermometer' ? 'note' : data.category,
               description: data.description,
               assessment,
-            })
-            setDeviceScan(null)
-            onClose()
+            })) === true
           }}
         />}
 
@@ -1114,8 +1123,8 @@ export default function RecordBottomSheet({
             />
 
             {voiceError && <p role="alert" className="text-sm text-red-700">{voiceError}</p>}
-            <Button type="submit" fullWidth>
-              {editing ? 'Save Changes' : 'Review & Save'}
+            <Button type="submit" disabled={saving} fullWidth>
+              {saving ? 'Saving…' : editing ? 'Save Changes' : 'Review & Save'}
             </Button>
             <button
               type="button"

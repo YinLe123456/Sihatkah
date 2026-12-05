@@ -59,7 +59,7 @@ function GlobalRecordLayer({ activePath }: { activePath: string }) {
       today.getDate(),
     ).padStart(2, '0')}`
     const ok = await addRecord({
-      date,
+      date: draft.date ?? date,
       category: draft.category as never,
       title: draft.title,
       value: draft.value,
@@ -81,6 +81,7 @@ function GlobalRecordLayer({ activePath }: { activePath: string }) {
     })
     setToast(ok ? `${draft.title} saved successfully.` : 'Record could not be saved. Please retry.')
     window.setTimeout(() => setToast(null), 3200)
+    return ok
   }
 
   return (

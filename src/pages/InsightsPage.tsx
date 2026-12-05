@@ -82,7 +82,7 @@ function TrendChart({
               formatter={(v) => [`${String(v)} ${unit}`, title]}
             />
             {target != null && <ReferenceLine y={target} stroke="#F2C5AC" strokeDasharray="6 4" />}
-            <Area type="monotone" dataKey="value" stroke={color} fill={color} fillOpacity={0.15} strokeWidth={2.5} />
+            <Area type="monotone" dataKey="value" stroke={color} fill={color} fillOpacity={0.15} strokeWidth={2.5} dot={{ r: 3, fill: color }} activeDot={{ r: 5 }} />
           </AreaChart>
         </ResponsiveContainer>
         ) : (
@@ -134,7 +134,7 @@ function StatCard({
 
 export default function InsightsPage() {
   const { targets, profile } = useOnboarding()
-  const { records } = useRecords()
+  const { records, loadError, loading, retry } = useRecords()
   const [range, setRange] = useState<RangeKey>('7d')
   const [customDays, setCustomDays] = useState(14)
   const [tab, setTab] = useState<Tab>('health')
@@ -209,7 +209,7 @@ export default function InsightsPage() {
       const key = monthly ? r.date.slice(0, 7) : r.date
       if (buckets[key]) {
         const v = extract(r)
-        if (v !== null) buckets[key].push(v)
+        if (v !== null && Number.isFinite(v)) buckets[key].push(v)
       }
     }
     return Object.entries(buckets).map(([iso, vals]) => ({
@@ -222,6 +222,7 @@ export default function InsightsPage() {
 
   const glucoseSeries = buildSeries(glucose, (r) => (r.value ? (r.unit === 'mg/dL' ? Number(r.value)/18.0182 : Number(r.value)) : null))
   const bpSeries = buildSeries(bp, (r) => (r.value ? Number(r.value.split('/')[0]) : null))
+  const bpDiaSeries = buildSeries(bp, (r) => (r.value ? Number(r.value.split('/')[1]) : null))
   const kcalSeries = buildSeries(meals, (r) => r.nutrition?.kcal ?? null)
   const carbsSeries = buildSeries(meals, (r) => r.nutrition?.carbs ?? null)
   const sugarSeries = buildSeries(meals, (r) => r.nutrition?.sugar ?? null)
@@ -354,6 +355,7 @@ export default function InsightsPage() {
       </header>
 
       <main className="flex flex-1 flex-col gap-5 px-6 pb-36 pt-2">
+        {loading || loadError ? <div role={loadError ? "alert" : "status"} className="rounded-card bg-white p-4">{loadError ?? "Loading saved readings…"} {loadError && <button className="underline" onClick={retry}>Retry</button>}</div> : <>
         {/* Range selector */}
         <section aria-label="Date range">
           <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1">
@@ -456,7 +458,8 @@ export default function InsightsPage() {
             {glucose.length > 0 || bp.length > 0 ? (
               <>
                 <TrendChart title="Blood glucose trend" unit="mmol/L" data={glucoseSeries} />
-                <TrendChart title="Blood pressure trend (systolic & diastolic)" unit="mmHg" data={bpSeries} color="#4a7ba6" />
+                <TrendChart title="Blood pressure — systolic" unit="mmHg" data={bpSeries} color="#4a7ba6" />
+                <TrendChart title="Blood pressure — diastolic" unit="mmHg" data={bpDiaSeries} color="#8a6fb8" />
               </>
             ) : (
               <div className="rounded-card bg-white p-6 text-center shadow-card">
@@ -597,6 +600,7 @@ export default function InsightsPage() {
             </Link>
           </div>
         </section>
+        </>}
       </main>
     </div>
   )

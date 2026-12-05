@@ -310,9 +310,9 @@ export default function DiaryPage() {
     time: string
     method: 'voice' | 'manual' | 'ai'
     nutrition?: DiaryRecord['nutrition']
-  }) {
+  }): Promise<boolean> {
     if (editingRecord) {
-      void updateRecord(editingRecord.id, {
+      const ok = await updateRecord(editingRecord.id, {
         category: data.category as RecordCategory,
         title: data.title,
         value: data.value,
@@ -324,7 +324,8 @@ export default function DiaryPage() {
         nutrition: data.nutrition,
       })
       setEditingRecord(undefined)
-      showToast('Record updated successfully.')
+      if (ok) showToast('Record updated successfully.')
+      return ok
     } else {
       const ok = await addRecord({
         date: selectedDate,
@@ -333,6 +334,7 @@ export default function DiaryPage() {
         nutrition: data.nutrition,
       })
       showToast(ok ? `${data.title} saved to ${formatDateLabel(selectedDate)}.` : 'Record could not be saved. Please retry.')
+      return ok
     }
   }
 
