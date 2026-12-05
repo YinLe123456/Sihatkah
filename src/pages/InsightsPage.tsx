@@ -63,6 +63,7 @@ function TrendChart({
   color?: string
   target?: number | null
 }) {
+  const hasAnyValue = data.some((d) => d.value !== null)
   return (
     <div className="rounded-card bg-white p-4 shadow-card">
       <div className="mb-2 flex items-baseline justify-between">
@@ -70,6 +71,7 @@ function TrendChart({
         <span className="text-xs font-bold text-ink-soft">{unit}</span>
       </div>
       <div className="h-36">
+        {hasAnyValue ? (
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: -18 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#E5E7EB" />
@@ -83,6 +85,13 @@ function TrendChart({
             <Area type="monotone" dataKey="value" stroke={color} fill={color} fillOpacity={0.15} strokeWidth={2.5} />
           </AreaChart>
         </ResponsiveContainer>
+        ) : (
+          <div className="flex h-full items-center justify-center" role="status">
+            <p className="text-sm font-bold text-ink-soft">
+              No readings in this period yet — record one and the trend will appear.
+            </p>
+          </div>
+        )}
       </div>
       {target != null && (
         <p className="text-[11px] font-bold text-ink-soft">Dashed line: your target reference</p>
