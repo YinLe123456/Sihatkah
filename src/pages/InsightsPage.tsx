@@ -347,30 +347,20 @@ export default function InsightsPage() {
       <main className="flex flex-1 flex-col gap-5 px-6 pb-36 pt-2">
         {/* Range selector */}
         <section aria-label="Date range">
-          <div className="flex items-center gap-2 overflow-x-auto pb-1">
-            {(['7d', '30d', '3m', '6m', '12m'] as const).map((r) => (
+          <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1">
+            {(['7d', '30d', '3m', '6m', '12m', 'custom'] as const).map((r) => (
               <button
                 key={r}
                 type="button"
                 onClick={() => setRange(r)}
                 aria-pressed={range === r}
-                className={`min-h-11 flex-1 rounded-2xl border-2 text-sm font-bold transition-colors ${
+                className={`min-h-10 shrink-0 whitespace-nowrap rounded-full border-2 px-3.5 text-xs font-bold transition-colors ${
                   range === r ? 'border-ocean-600 bg-ocean-600 text-white' : 'border-hairline bg-white text-ink'
                 }`}
               >
-                {rangeLabels[r]}
+                {r === 'custom' ? 'Custom' : rangeLabels[r]}
               </button>
             ))}
-            <button
-              type="button"
-              onClick={() => setRange('custom')}
-              aria-pressed={range === 'custom'}
-              className={`min-h-11 flex-1 rounded-2xl border-2 text-sm font-bold transition-colors ${
-                range === 'custom' ? 'border-ocean-600 bg-ocean-600 text-white' : 'border-hairline bg-white text-ink'
-              }`}
-            >
-              Custom
-            </button>
           </div>
           {range === 'custom' && (
             <div className="mt-3 flex items-center gap-2 rounded-2xl bg-white p-3 shadow-card">
@@ -454,8 +444,20 @@ export default function InsightsPage() {
               <StatCard icon={Droplet} label="Average glucose" value={glucoseAvg !== null ? String(glucoseAvg) : '—'} unit="mmol/L" when="range average" sample={glucoseValues.length} />
               <StatCard icon={HeartPulse} label="Average blood pressure" value={bpAvg !== null && bpDiaAvg !== null ? `${bpAvg}/${bpDiaAvg}` : 'No blood pressure recorded'} unit="mmHg" when="range average" sample={bpPairs.length} />
             </div>
-            <TrendChart title="Blood glucose trend" unit="mmol/L" data={glucoseSeries} />
-            <TrendChart title="Blood pressure trend (systolic & diastolic)" unit="mmHg" data={bpSeries} color="#4a7ba6" />
+            {glucose.length > 0 || bp.length > 0 ? (
+              <>
+                <TrendChart title="Blood glucose trend" unit="mmol/L" data={glucoseSeries} />
+                <TrendChart title="Blood pressure trend (systolic & diastolic)" unit="mmHg" data={bpSeries} color="#4a7ba6" />
+              </>
+            ) : (
+              <div className="rounded-card bg-white p-6 text-center shadow-card">
+                <p className="text-base font-extrabold text-ink">No glucose or blood pressure records in this period</p>
+                <p className="mx-auto mt-1 max-w-xs text-sm leading-snug text-ink-soft">
+                  Record a reading from the dashboard (Record → Scan Device or Manual Entry) and
+                  your glucose and blood pressure trends will appear here.
+                </p>
+              </div>
+            )}
             {lipids.length > 0 && (
               <>
                 <div className="grid grid-cols-2 gap-3">
