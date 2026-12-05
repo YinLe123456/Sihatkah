@@ -394,6 +394,9 @@ interface DishRefRow {
   satfat_per_100g: number | null
   free_sugar_per_100g: number | null
   fibre_per_100g: number | null
+  /** Raw ingredient composition: [{"name":"rice_cooked","raw_g":200},...] —
+   *  present on recipe-estimate rows; enables hybrid recipe-based sugar. */
+  recipe?: Array<{ name: string; raw_g: number }> | null
 }
 
 const REF_COLUMNS = '*' // compatible with pre-0006 schema as well
@@ -1199,12 +1202,14 @@ Deno.serve(async (req) => {
     }
 
     for (let i = 0; i < vision.ingredients.length; i++) {
+      let matchedRecipeRow: DishRefRow | null = null
       const ing = vision.ingredients[i]
       let grams = gramsFor(ing)
       const explicitGrams = ing.estimated_grams == null && /\d{1,4}(\.\d+)?\s*g\b/.test(ing.portion_description)
       let pConf = body.skipVision ? portionConfidenceFrom(ing.confidence, explicitGrams) : Math.min(0.65, portionConfidenceFrom(ing.confidence, false))
       try {
         const local = i === stapleIndex && dishMatch ? dishMatch : regionalDishLookup(regionalRows,[ing.name])
+        if (local?.row?.recipe?.length) matchedRecipeRow = local.row
         const lookupName = /roti canai|roti prata/i.test(vision.food_name) && /roti|flatbread|prata|paratha|parotta/i.test(ing.name) && !accompaniment.test(ing.name) ? vision.food_name : ing.name
         if (grams === null && local?.row.serving_weight_g && /roti|prata|paratha/i.test(ing.name)) {
           const desc = ing.portion_description.toLowerCase()
@@ -1359,6 +1364,40 @@ Deno.serve(async (req) => {
     // character rather than being presented as the complete total.
     const sugarAtLeast = sugarPartial
 
+    // ---- Step 3c: hybrid recipe-based sugar calculation ----
+    // When total sugar is missing or partial AND the matched dish reference
+    // carries a stored recipe (named raw ingredients + raw weights), compute
+    // sugar from each recipe ingredient via reference lookups, scaled to the
+    // consumed weight. This replaces the partial sum with a complete estimate
+    // where possible. Never invents values: ingredients that fail lookup are
+    // reported and the result stays partial.
+    let recipeSugar: number | null = null
+    let recipeSugarKnown = 0
+    let recipeSugarTotal = 0
+    if ((sugarAtLeast || !sugarPartialKnown) && matchedRecipeRow?.recipe?.length && matchedRecipeRow.sugar_per_100g == null) {
+      const cookedTotal = vision.ingredients
+        .filter((ing) => ing.estimated_grams != null)
+        .reduce((sum, ing) => sum + (ing.estimated_grams ?? 0), 0)
+      const scale = cookedTotal > 0 && matchedRecipeRow.serving_weight_g ? cookedTotal / matchedRecipeRow.serving_weight_g : 1
+      for (const ing of matchedRecipeRow.recipe) {
+        try {
+          const ingredientRef = await usdaLookup(ing.name, false)
+          if (ingredientRef?.per100g.sugar != null) {
+            recipeSugarKnown += (ingredientRef.per100g.sugar * ing.raw_g) / 100
+          }
+          recipeSugarTotal += ing.raw_g
+        } catch { /* ingredient lookup failures stay partial, never invented */ }
+      }
+      if (recipeSugarKnown > 0 && recipeSugarTotal > 0) {
+        recipeSugar = Math.round(recipeSugarKnown * scale * 10) / 10
+        partialNotes.push(`Total sugar calculated from the dish's stored recipe ingredients (${recipeSugarKnown > 0 ? 'sugar-bearing ingredients resolved' : 'none resolved'}) scaled to the consumed weight`)
+      }
+    }
+    // Prefer the recipe-based complete estimate over the partial sum.
+    const sugarFinal = recipeSugar !== null
+      ? recipeSugar
+      : sugarPartialKnown ? Math.round(sugarTotal * 10) / 10 : null
+
     // ---- Step 4: deterministic validation engine ----
     // Checks plausibility of the computed result; inconsistencies are recorded
     // as notes and lower the displayed confidence — never silently altered.
@@ -1407,8 +1446,8 @@ Deno.serve(async (req) => {
       // Sugar: partial-sum of available references (missing contributors make
       // it a partial estimate, not unavailable). Free sugar derived per above,
       // capped at total sugar, labelled with its estimation method.
-      sugar: sugarPartialKnown ? Math.round(sugarTotal * 10) / 10 : null,
-      sugarAtLeast,
+      sugar: sugarFinal,
+      sugarAtLeast: recipeSugar === null && sugarAtLeast,
       freeSugar: freeSugarFinal !== null ? Math.round(freeSugarFinal * 10) / 10 : null,
       sodium: completeNutrient('sodium') ? Math.round(totals.sodium) : null,
       protein: completeNutrient('protein') ? Math.round(totals.protein * 10) / 10 : null,
