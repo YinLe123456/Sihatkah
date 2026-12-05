@@ -274,16 +274,20 @@ export function MedicationProvider({ children }: { children: ReactNode }) {
             status,
             note: note ?? null,
           }
-          const { error: intakeError } = await supabase
+          const { error: intakeError, data: intakeRows } = await supabase
             .from('medication_intakes')
             .upsert(row, { onConflict: 'medication_id,intake_date,scheduled_time' })
-          if (intakeError) {
+            .select('id')
+          // Verify the write affected a row — guards against RLS/policy issues
+          // reporting success while persisting nothing.
+          if (intakeError || !intakeRows || intakeRows.length === 0) {
             window.alert('Medication intake could not be saved. Please retry.')
             return
           }
         }
         // Mirror into the Health Diary (also feeds Health Insights). Awaited so
-        // failures are surfaced instead of silently dropped.
+        // failures are surfaced instead of silently dropped. Multi-dose same-day
+        // intakes stay distinct (unique on medication_id+date+scheduled_time).
         const marker = `med:${scheduleId}:${date}:${scheduledTime}`
         const diaryRecord = records.find((r) => r.context === marker)
         const diaryPayload = {
