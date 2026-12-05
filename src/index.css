@@ -63,6 +63,40 @@ body {
   overflow-x: clip;
 }
 
+/* Media, charts and embeds can never force horizontal scrolling */
+img,
+svg,
+canvas,
+video {
+  max-width: 100%;
+  height: auto;
+}
+
+/* Recharts wrappers must clip inside their cards */
+.recharts-wrapper {
+  max-width: 100%;
+  overflow: clip;
+}
+
+/* Fixed grids with long labels collapse gracefully on tiny screens
+   (320 px): allow wrapping instead of overflowing */
+@media (max-width: 359px) {
+  .grid-cols-3,
+  .grid-cols-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Desktop breathing room: slightly wider gutters on large screens while the
+   mobile-first app frame stays centred */
+@media (min-width: 1024px) {
+  .app-shell {
+    max-width: 520px;
+    min-height: 100dvh;
+    border-radius: 0 0 24px 24px;
+  }
+}
+
 /* Hide scrollbars while keeping scroll/swipe working */
 .no-scrollbar {
   -ms-overflow-style: none;
