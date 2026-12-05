@@ -24,10 +24,11 @@ import { useOnboarding } from '../state/OnboardingContext'
 import { useRecords } from '../state/RecordsContext'
 import type { DiaryRecord } from '../state/RecordsContext'
 
-type RangeKey = '7d' | '30d' | '3m' | '6m' | '12m' | 'custom'
+type RangeKey = 'today' | '7d' | '30d' | '3m' | '6m' | '12m' | 'custom'
 type Tab = 'health' | 'nutrition' | 'connections'
 
 const rangeLabels: Record<Exclude<RangeKey, 'custom'>, string> = {
+  today: 'Today',
   '7d': 'Last 7 days',
   '30d': 'Last 30 days',
   '3m': 'Last 3 months',
@@ -36,7 +37,7 @@ const rangeLabels: Record<Exclude<RangeKey, 'custom'>, string> = {
 }
 
 function dateRange(range: RangeKey, customDays: number) {
-  const days = range === '30d' ? 30 : range === '3m' ? 90 : range === '6m' ? 180 : range === '12m' ? 365 : range === 'custom' ? customDays : 7
+  const days = range === '30d' ? 30 : range === '3m' ? 90 : range === '6m' ? 180 : range === '12m' ? 365 : range === 'custom' ? customDays : range === 'today' ? 1 : 7
   const end = new Date()
   const start = new Date()
   start.setDate(start.getDate() - (days - 1))
@@ -82,7 +83,7 @@ function TrendChart({
               formatter={(v) => [`${String(v)} ${unit}`, title]}
             />
             {target != null && <ReferenceLine y={target} stroke="#F2C5AC" strokeDasharray="6 4" />}
-            <Area type="monotone" dataKey="value" stroke={color} fill={color} fillOpacity={0.15} strokeWidth={2.5} dot={{ r: 3, fill: color }} activeDot={{ r: 5 }} />
+            <Area type="monotone" dataKey="value" stroke={color} fill={color} fillOpacity={0.15} strokeWidth={2.5} dot={{ r: 4, fill: color, strokeWidth: 0 }} activeDot={{ r: 6 }} isAnimationActive={false} />
           </AreaChart>
         </ResponsiveContainer>
         ) : (
@@ -359,7 +360,7 @@ export default function InsightsPage() {
         {/* Range selector */}
         <section aria-label="Date range">
           <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1">
-            {(['7d', '30d', '3m', '6m', '12m', 'custom'] as const).map((r) => (
+            {(['today', '7d', '30d', '3m', '6m', '12m', 'custom'] as const).map((r) => (
               <button
                 key={r}
                 type="button"
@@ -460,6 +461,24 @@ export default function InsightsPage() {
                 <TrendChart title="Blood glucose trend" unit="mmol/L" data={glucoseSeries} />
                 <TrendChart title="Blood pressure — systolic" unit="mmHg" data={bpSeries} color="#4a7ba6" />
                 <TrendChart title="Blood pressure — diastolic" unit="mmHg" data={bpDiaSeries} color="#8a6fb8" />
+                {range === 'today' && (
+                  <section aria-label="Today's readings" className="rounded-card bg-white p-4 shadow-card">
+                    <h3 className="text-sm font-extrabold text-ink">Today&apos;s readings</h3>
+                    {glucose.length === 0 && bp.length === 0 && (
+                      <p className="mt-1 text-sm text-ink-soft">No readings recorded today yet.</p>
+                    )}
+                    <ul className="mt-2 flex flex-col gap-1.5">
+                      {[...glucose, ...bp].sort((a, b) => b.time.localeCompare(a.time)).map((r) => (
+                        <li key={r.id} className="text-sm text-ink">
+                          <span className="font-extrabold">{r.time}</span>{' '}
+                          {r.category === 'glucose'
+                            ? `Blood glucose ${r.value} ${r.unit ?? 'mmol/L'}`
+                            : `Blood pressure ${r.value} mmHg`}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
               </>
             ) : (
               <div className="rounded-card bg-white p-6 text-center shadow-card">
