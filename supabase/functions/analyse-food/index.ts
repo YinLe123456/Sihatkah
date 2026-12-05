@@ -1278,6 +1278,47 @@ Deno.serve(async (req) => {
       `[SUMMARY] dish="${vision.food_name}" components=${vision.ingredients.length} dishMatch=${dishMatch ? 'yes' : 'no'} matched=${items.filter((x) => x.per100g).length} unmatched=${unmatched.length} apiErrors=${apiErrors.length}`,
     )
 
+    // ---- Step 3b: nutrient-specific partial totals ----
+    // Sugar and free sugar use per-nutrient partial summation: values are
+    // summed from every ingredient that HAS them, with missing contributors
+    // counted so the UI can label the estimate partial instead of all-or-nothing.
+    // (kcal/carbs/protein etc. keep the stricter completeness rule because
+    // macro-derived fallbacks cover them.)
+    const sugarItems = items.filter(x => x.per100g && x.per100g.sugar !== null)
+    const sugarTotal = sugarItems.reduce((sum, x) => sum + ((x.per100g!.sugar ?? 0) * x.grams!) / 100, 0)
+    const sugarMissing = items.filter(x => x.per100g && x.per100g.sugar === null).length
+    const freeSugarItems = items.filter(x => x.per100g && x.per100g.freeSugar != null)
+    const freeSugarTotal = freeSugarItems.reduce((sum, x) => sum + ((x.per100g!.freeSugar ?? 0) * x.grams!) / 100, 0)
+    const freeSugarMissing = items.filter(x => x.per100g && x.per100g.freeSugar == null).length
+    // Free sugar must never exceed total sugar — cap at the sugar partial when
+    // both are known; when total sugar is incomplete, still cap at it.
+    const sugarPartialKnown = sugarItems.length > 0
+    const freeSugarPartialKnown = freeSugarItems.length > 0
+    const freeSugarCapped = freeSugarPartialKnown && sugarPartialKnown
+      ? Math.min(freeSugarTotal, sugarTotal)
+      : freeSugarPartialKnown ? freeSugarTotal : null
+    // Recipe-based free sugar fallback: sugar from known free-sugar recipe
+    // ingredients (added sugar, honey, syrups, sweetened milk, juice) when the
+    // dish reference lacks a free-sugar column. Derived, clearly labelled.
+    const FREE_SUGAR_INGREDIENTS = /sugar|syrup|honey|condensed milk|sweetened|kaya|jam|juice|soda|cordial/i
+    const freeSugarFromRecipe = items
+      .filter(x => FREE_SUGAR_INGREDIENTS.test(x.name) && x.per100g && x.per100g.sugar != null)
+      .reduce((sum, x) => sum + ((x.per100g!.sugar ?? 0) * x.grams!) / 100, 0)
+    const sugarPartial = sugarPartialKnown && sugarMissing > 0
+    const freeSugarFinal = (() => {
+      // Free sugar requires positive evidence: a reference freeSugar value or
+      // recognised sweetened ingredients. Natural sugar (apple, milk) is NOT
+      // free sugar — absence of evidence stays null (unknown), never zero.
+      if (freeSugarPartialKnown) {
+        const base = sugarPartialKnown ? Math.min(freeSugarTotal, sugarTotal) : freeSugarTotal
+        return Math.max(base, Math.min(freeSugarFromRecipe, sugarPartialKnown ? sugarTotal : freeSugarFromRecipe))
+      }
+      if (freeSugarFromRecipe > 0) {
+        return sugarPartialKnown ? Math.min(freeSugarFromRecipe, sugarTotal) : freeSugarFromRecipe
+      }
+      return null
+    })()
+
     // ---- Step 4: deterministic validation engine ----
     // Checks plausibility of the computed result; inconsistencies are recorded
     // as notes and lower the displayed confidence — never silently altered.
@@ -1323,8 +1364,11 @@ Deno.serve(async (req) => {
     const nutrition = {
       kcal: kcalValue !== null ? Math.round(kcalValue) : null,
       carbs: completeNutrient('carbs') ? Math.round(totals.carbs * 10) / 10 : null,
-      sugar: completeNutrient('sugar') ? Math.round(totals.sugar * 10) / 10 : null,
-      freeSugar: completeNutrient('freeSugar') ? Math.round(totals.freeSugar * 10) / 10 : null,
+      // Sugar: partial-sum of available references (missing contributors make
+      // it a partial estimate, not unavailable). Free sugar derived per above,
+      // capped at total sugar, labelled with its estimation method.
+      sugar: sugarPartialKnown ? Math.round(sugarTotal * 10) / 10 : null,
+      freeSugar: freeSugarFinal !== null ? Math.round(freeSugarFinal * 10) / 10 : null,
       sodium: completeNutrient('sodium') ? Math.round(totals.sodium) : null,
       protein: completeNutrient('protein') ? Math.round(totals.protein * 10) / 10 : null,
       fat: completeNutrient('fat') ? Math.round(totals.fat * 10) / 10 : null,
@@ -1338,6 +1382,8 @@ Deno.serve(async (req) => {
       partialNotes.push(...validationIssues.slice(0, 4))
       apiErrors.push(`${validationIssues.length} validation issue(s) detected`)
     }
+    if (sugarPartial) partialNotes.push(`Total sugar is a partial estimate: ${sugarMissing} ingredient(s) had no sugar reference; summed from the remaining matched references`)
+    if (freeSugarFinal !== null && freeSugarFromRecipe > 0) partialNotes.push('Free sugar estimated from recognised sweetened ingredients (added sugar/honey/syrup/sweetened milk/juice) — capped at total sugar')
 
     const confidence = computeConfidence(
       items.map((it) => ({
