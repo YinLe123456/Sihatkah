@@ -61,10 +61,11 @@ function CalorieRing({ recorded, target }: { recorded: number; target: number | 
   )
 }
 
-function NutrientColumn({ label, value }: { label: string; value: number | null }) {
+function NutrientColumn({ label, value, incomplete }: { label: string; value: number | null; incomplete: boolean }) {
   return (
     <div className="text-center">
-      <p className="text-lg font-extrabold text-ink">{value === null ? '—' : value}</p>
+      <p className="text-lg font-extrabold text-ink">{value === null ? 'Unavailable' : Math.round(value * 10) / 10}
+        {incomplete && value !== null && <span className="block text-[10px]">Partial estimate</span>}</p>
       <p className="text-[11px] font-bold leading-tight text-ink-soft">{label}</p>
     </div>
   )
@@ -138,32 +139,32 @@ export default function DashboardPage() {
   const sodiumTarget = targetFor('sodium')
 
   /* Alerts only when relevant */
-  const reliableMeals = records.filter(r=>r.category==='meal' && r.date===todayIso).every(r => r.nutrition && (r.method !== 'ai' || r.nutrition.reliable === true) && r.nutrition.carbs != null && r.nutrition.sodium != null)
+  const incomplete = (key: 'kcal' | 'carbs' | 'sugar' | 'sodium' | 'satfat' | 'fibre' | 'fat') => todayMeals.some(r => r.nutrition?.[key] == null || r.nutrition.partial === true || (r.method === 'ai' && r.nutrition.reliable !== true))
   const alerts: { title: string; body: string }[] = []
-  if (profile.nutritionAlerts !== false && reliableMeals && targets.some(t=>t.key==='carbs' && ['professional','user-defined'].includes(t.source)) && carbsTarget && totals.carbs !== null && totals.carbs > carbsTarget) {
+  if (profile.nutritionAlerts !== false && targets.some(t=>t.key==='carbs' && ['professional','user-defined'].includes(t.source)) && carbsTarget && totals.carbs !== null && totals.carbs > carbsTarget) {
     alerts.push({
       title: 'Carbohydrates above your target',
       body: `Estimated ${Math.round(totals.carbs)} g vs ${carbsTarget} g reference — approximations, not measurements.`,
     })
-  } else if (profile.nutritionAlerts !== false && reliableMeals && targets.some(t=>t.key==='carbs' && ['professional','user-defined'].includes(t.source)) && carbsTarget && totals.carbs !== null && totals.carbs >= carbsTarget * 0.8) {
+  } else if (profile.nutritionAlerts !== false && targets.some(t=>t.key==='carbs' && ['professional','user-defined'].includes(t.source)) && carbsTarget && totals.carbs !== null && totals.carbs >= carbsTarget * 0.8) {
     alerts.push({
       title: 'Carbohydrates approaching your target',
       body: `Estimated ${Math.round(totals.carbs)} g is near your ${carbsTarget} g reference.`,
     })
   }
   const satfatTarget = targetFor('satfat')
-  if (profile.nutritionAlerts !== false && profile.conditions.includes('cholesterol') && reliableMeals && satfatTarget && totals.satfat !== null && totals.satfat > satfatTarget) {
+  if (profile.nutritionAlerts !== false && profile.conditions.includes('cholesterol') && satfatTarget && totals.satfat !== null && totals.satfat > satfatTarget) {
     alerts.push({
       title: 'Saturated fat above your target',
       body: `Estimated ${Math.round(totals.satfat)} g vs ${satfatTarget} g reference — reducing saturated fat supports healthy cholesterol (general guidance, not medical advice).`,
     })
   }
-  if (profile.nutritionAlerts !== false && reliableMeals && sodiumTarget && totals.sodium !== null && totals.sodium > sodiumTarget) {
+  if (profile.nutritionAlerts !== false && sodiumTarget && totals.sodium !== null && totals.sodium > sodiumTarget) {
     alerts.push({
       title: 'Sodium above the general reference',
       body: `Estimated ${Math.round(totals.sodium)} mg exceeds the ${sodiumTarget} mg general reference (WHO/MOH).`,
     })
-  } else if (profile.nutritionAlerts !== false && reliableMeals && sodiumTarget && totals.sodium !== null && totals.sodium >= sodiumTarget * 0.8) {
+  } else if (profile.nutritionAlerts !== false && sodiumTarget && totals.sodium !== null && totals.sodium >= sodiumTarget * 0.8) {
     alerts.push({
       title: 'Sodium approaching the general reference',
       body: `Estimated ${Math.round(totals.sodium)} mg is near the ${sodiumTarget} mg general reference (WHO/MOH).`,
@@ -401,18 +402,18 @@ export default function DashboardPage() {
             <div className={`mt-3 grid gap-2 rounded-2xl bg-ocean-50 py-3 ${profile.conditions.includes('cholesterol') ? 'grid-cols-3' : 'grid-cols-3'}`}>
               {profile.conditions.includes('cholesterol') ? (
                 <>
-                  <NutrientColumn label="Sat. fat (g)" value={totals.satfat} />
-                  <NutrientColumn label="Fibre (g)" value={totals.fibre} />
-                  <NutrientColumn label="Total fat (g)" value={totals.fat} />
-                  <NutrientColumn label="Carbs (g)" value={totals.carbs} />
-                  <NutrientColumn label="Total sugar (g)" value={totals.sugar} />
-                  <NutrientColumn label="Sodium (mg)" value={totals.sodium} />
+                  <NutrientColumn label="Sat. fat (g)" value={totals.satfat} incomplete={incomplete("satfat")} />
+                  <NutrientColumn label="Fibre (g)" value={totals.fibre} incomplete={incomplete("fibre")} />
+                  <NutrientColumn label="Total fat (g)" value={totals.fat} incomplete={incomplete("fat")} />
+                  <NutrientColumn label="Carbs (g)" value={totals.carbs} incomplete={incomplete("carbs")} />
+                  <NutrientColumn label="Total sugar (g)" value={totals.sugar} incomplete={incomplete("sugar")} />
+                  <NutrientColumn label="Sodium (mg)" value={totals.sodium} incomplete={incomplete("sodium")} />
                 </>
               ) : (
                 <>
-                  <NutrientColumn label="Carbs (g)" value={totals.carbs} />
-                  <NutrientColumn label="Total sugar (g)" value={totals.sugar} />
-                  <NutrientColumn label="Sodium (mg)" value={totals.sodium} />
+                  <NutrientColumn label="Carbs (g)" value={totals.carbs} incomplete={incomplete("carbs")} />
+                  <NutrientColumn label="Total sugar (g)" value={totals.sugar} incomplete={incomplete("sugar")} />
+                  <NutrientColumn label="Sodium (mg)" value={totals.sodium} incomplete={incomplete("sodium")} />
                 </>
               )}
             </div>
@@ -422,7 +423,7 @@ export default function DashboardPage() {
               </p>
             )}
             <p className="mt-2 text-[11px] font-bold text-ink-soft">
-              {energyIncomplete ? 'Known contributions only — some meal values are missing. ' : ''}Estimated from food reference data — not a measurement.
+              {todayMeals.some(r => !r.nutrition || r.nutrition.partial || [r.nutrition.kcal, r.nutrition.carbs, r.nutrition.sugar, r.nutrition.sodium, r.nutrition.satfat].some(v => v == null)) ? 'Known contributions only — some meal values are missing. ' : ''}Estimated from food reference data — not a measurement.
             </p>
           </div>
         </section>
@@ -436,7 +437,7 @@ export default function DashboardPage() {
                   <Sparkles size={15} strokeWidth={2.2} aria-hidden="true" />
                   {alert.title}
                 </p>
-                <p className="mt-1 text-sm leading-snug text-amber-900">{alert.body}</p>
+                <p className="mt-1 text-sm leading-snug text-amber-900">{alert.body} {todayMeals.some(r => !r.nutrition || r.nutrition.partial || r.nutrition.reliable === false || r.nutrition.sodium == null || r.nutrition.carbs == null || r.nutrition.satfat == null) ? 'Some meal data is incomplete or uncertain; review the estimates.' : ''}</p>
               </div>
             ))}
           </section>

@@ -127,9 +127,12 @@ export const categoryMeta: Record<
 
 interface RecordsState {
   records: DiaryRecord[]
+  loadError: string | null
+  loading: boolean
+  retry: () => void
   addRecord: (record: Omit<DiaryRecord, 'id'>) => Promise<boolean>
-  updateRecord: (id: string, patch: Partial<Omit<DiaryRecord, 'id'>>) => void
-  deleteRecord: (id: string) => void
+  updateRecord: (id: string, patch: Partial<Omit<DiaryRecord, 'id'>>) => Promise<boolean>
+  deleteRecord: (id: string) => Promise<boolean>
 }
 
 const RecordsContext = createContext<RecordsState | null>(null)
@@ -138,9 +141,14 @@ export function RecordsProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth()
   const [records, setRecords] = useState<DiaryRecord[]>([])
   const userId = user?.id
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [revision, setRevision] = useState(0)
 
   /* Load records for the signed-in user. */
   useEffect(() => {
+    setLoadError(null)
+    setLoading(!!userId)
     if (!userId) {
       setRecords([])
       return
@@ -155,7 +163,8 @@ export function RecordsProvider({ children }: { children: ReactNode }) {
       .order('recorded_time', { ascending: false })
       .then(({ data, error }) => {
         if (cancelled) return
-        if (error) { console.error('[records] load failed:', error.message); return }
+        setLoading(false)
+        if (error) { setLoadError('Health records could not be loaded.'); return }
         const rows: DiaryRecord[] = (data ?? []).map((r) => ({
           id: r.id,
           date: r.recorded_date,
@@ -178,11 +187,11 @@ export function RecordsProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true
     }
-  }, [userId])
+  }, [userId, revision])
 
   const value = useMemo<RecordsState>(
     () => ({
-      records,
+      records, loadError, loading, retry: () => setRevision(n => n + 1),
       addRecord: async (record) => {
         if (!userId) return false
         const id = crypto.randomUUID()
@@ -202,10 +211,9 @@ export function RecordsProvider({ children }: { children: ReactNode }) {
         setRecords(prev=>[{...record,id},...prev])
         return true
       },
-      updateRecord: (id, patch) => {
-        setRecords((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)))
-        if (!userId || id.startsWith('tmp-')) return
-        void supabase
+      updateRecord: async (id, patch) => {
+        if (!userId) return false
+        const { error } = await supabase
           .from('health_records')
           .update({
             category: patch.category,
@@ -224,14 +232,19 @@ export function RecordsProvider({ children }: { children: ReactNode }) {
           })
           .eq('id', id)
           .eq('user_id', userId)
+        if (error) { window.alert('Record update failed. Please retry.'); return false }
+        setRecords(prev => prev.map(r => r.id === id ? {...r, ...patch} : r))
+        return true
       },
-      deleteRecord: (id) => {
-        setRecords((prev) => prev.filter((r) => r.id !== id))
-        if (!userId || id.startsWith('tmp-')) return
-        void supabase.from('health_records').delete().eq('id', id).eq('user_id', userId)
+      deleteRecord: async (id) => {
+        if (!userId) return false
+        const { error } = await supabase.from('health_records').delete().eq('id', id).eq('user_id', userId)
+        if (error) { window.alert('Record deletion failed. Please retry.'); return false }
+        setRecords(prev => prev.filter(r => r.id !== id))
+        return true
       },
     }),
-    [records, userId],
+    [records, userId, loadError, loading],
   )
 
   return <RecordsContext.Provider value={value}>{children}</RecordsContext.Provider>

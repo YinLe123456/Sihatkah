@@ -122,21 +122,22 @@ export default function MedicationPage() {
   })()
 
   function takeDose(scheduleId: string, time: string, actualTime?: string) {
-    recordIntake(scheduleId, todayIso(), time, 'taken', actualTime ?? new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }))
+    void recordIntake(scheduleId, todayIso(), time, 'taken', actualTime ?? new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }))
     setNoteFor(null)
     setNoteText('')
   }
 
   function missDose(scheduleId: string, time: string) {
-    recordIntake(scheduleId, todayIso(), time, 'missed')
+    void recordIntake(scheduleId, todayIso(), time, 'missed')
   }
 
-  function handleSheetSave(data: Omit<MedicationSchedule, 'id' | 'archived'>) {
+  async function handleSheetSave(data: Omit<MedicationSchedule, 'id' | 'archived'>) {
     if (editing) {
-      updateSchedule(editing.id, data)
-      setEditing(undefined)
+      const saved = await updateSchedule(editing.id, data)
+      if (saved) setEditing(undefined)
+      return saved
     } else {
-      addSchedule(data)
+      return await addSchedule(data)
     }
   }
 

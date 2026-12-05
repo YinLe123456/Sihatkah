@@ -50,8 +50,8 @@ const minutes = (time: string) => {
 interface MedicationState {
   schedules: MedicationSchedule[]
   intakes: MedicationIntake[]
-  addSchedule: (s: Omit<MedicationSchedule, 'id' | 'archived'>) => void
-  updateSchedule: (id: string, patch: Partial<Omit<MedicationSchedule, 'id'>>) => void
+  addSchedule: (s: Omit<MedicationSchedule, 'id' | 'archived'>) => Promise<boolean>
+  updateSchedule: (id: string, patch: Partial<Omit<MedicationSchedule, 'id'>>) => Promise<boolean>
   archiveSchedule: (id: string) => void
   deleteSchedule: (id: string) => void
   /** Records (or updates) an intake; prevents duplicates; mirrors to the Health Diary. */
@@ -62,7 +62,7 @@ interface MedicationState {
     status: 'taken' | 'missed',
     actualTime?: string,
     note?: string,
-  ) => void
+  ) => Promise<void>
   /** Doses scheduled today (active schedules only). */
   todayDoses: { schedule: MedicationSchedule; time: string; intake?: MedicationIntake; status: DoseStatus }[]
   dosesForDate: (
@@ -173,11 +173,10 @@ export function MedicationProvider({ children }: { children: ReactNode }) {
     return {
       schedules,
       intakes,
-      addSchedule: (s) => {
+      addSchedule: async (s) => {
         const optimistic: MedicationSchedule = { ...s, id: crypto.randomUUID(), archived: false }
-        setSchedules((prev) => [...prev, optimistic])
-        if (!userId) return
-        void supabase
+        if (!userId) return false
+        const { error } = await supabase
           .from('medications')
           .insert({
             id: optimistic.id,
@@ -196,21 +195,13 @@ export function MedicationProvider({ children }: { children: ReactNode }) {
             reminder_timing: s.reminderTiming,
             notes: s.notes ?? null,
           })
-          .select('id')
-          .then(({ data, error }) => {
-            if (error) { setSchedules(prev => prev.filter(x => x.id !== optimistic.id)); console.error("Schedule save failed", error.message); return }
-            const row = (data as { id: string }[] | null)?.[0]
-            if (row) {
-              setSchedules((prev) =>
-                prev.map((x) => (x.id === optimistic.id ? { ...x, id: row.id } : x)),
-              )
-            }
-          })
+        if (error) return false
+        setSchedules(prev => [...prev, optimistic])
+        return true
       },
-      updateSchedule: (id, patch) => {
-        setSchedules((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)))
-        if (!userId || id.startsWith('tmp-')) return
-        void supabase
+      updateSchedule: async (id, patch) => {
+        if (!userId) return false
+        const { error } = await supabase
           .from('medications')
           .update({
             name: patch.name,
@@ -221,27 +212,32 @@ export function MedicationProvider({ children }: { children: ReactNode }) {
             times: patch.times,
             days: patch.days,
             start_date: patch.startDate,
-            end_date: patch.endDate ?? null,
+            end_date: Object.prototype.hasOwnProperty.call(patch, 'endDate') ? patch.endDate ?? null : undefined,
             meal_instruction: patch.mealInstruction,
             reminders: patch.reminders,
             reminder_timing: patch.reminderTiming,
-            notes: patch.notes ?? null,
+            notes: Object.prototype.hasOwnProperty.call(patch, 'notes') ? patch.notes ?? null : undefined,
             archived: patch.archived,
           })
           .eq('id', id)
           .eq('user_id', userId)
+        if (error) return false
+        setSchedules(prev => prev.map(s => s.id === id ? {...s, ...patch} : s))
+        return true
       },
-      archiveSchedule: (id) => {
-        setSchedules((prev) => prev.map((s) => (s.id === id ? { ...s, archived: true } : s)))
-        if (!userId || id.startsWith('tmp-')) return
-        void supabase.from('medications').update({ archived: true }).eq('id', id).eq('user_id', userId)
+      archiveSchedule: async (id) => {
+        if (!userId) return
+        const { error } = await supabase.from('medications').update({ archived: true }).eq('id', id).eq('user_id', userId)
+        if (error) { window.alert('Medication archive failed. Please retry.'); return }
+        setSchedules(prev => prev.map(s => s.id === id ? {...s, archived: true} : s))
       },
-      deleteSchedule: (id) => {
-        setSchedules((prev) => prev.filter((s) => s.id !== id))
-        if (!userId || id.startsWith('tmp-')) return
-        void supabase.from('medications').delete().eq('id', id).eq('user_id', userId)
+      deleteSchedule: async (id) => {
+        if (!userId) return
+        const { error } = await supabase.from('medications').delete().eq('id', id).eq('user_id', userId)
+        if (error) { window.alert('Medication deletion failed. Please retry.'); return }
+        setSchedules(prev => prev.filter(s => s.id !== id))
       },
-      recordIntake: (scheduleId, date, scheduledTime, status, actualTime, note) => {
+      recordIntake: async (scheduleId, date, scheduledTime, status, actualTime, note) => {
         const schedule = schedules.find((s) => s.id === scheduleId)
         // Prevent duplicates: update the existing intake instead of adding again.
         const existing = intakes.find(
@@ -278,11 +274,16 @@ export function MedicationProvider({ children }: { children: ReactNode }) {
             status,
             note: note ?? null,
           }
-          void supabase
+          const { error: intakeError } = await supabase
             .from('medication_intakes')
             .upsert(row, { onConflict: 'medication_id,intake_date,scheduled_time' })
+          if (intakeError) {
+            window.alert('Medication intake could not be saved. Please retry.')
+            return
+          }
         }
-        // Mirror into the Health Diary (also feeds Health Insights).
+        // Mirror into the Health Diary (also feeds Health Insights). Awaited so
+        // failures are surfaced instead of silently dropped.
         const marker = `med:${scheduleId}:${date}:${scheduledTime}`
         const diaryRecord = records.find((r) => r.context === marker)
         const diaryPayload = {
@@ -296,11 +297,10 @@ export function MedicationProvider({ children }: { children: ReactNode }) {
           context: marker,
           method: 'manual' as const,
         }
-        if (diaryRecord) {
-          updateRecord(diaryRecord.id, { ...diaryPayload, time: actualTime ?? scheduledTime })
-        } else {
-          addRecord({ date, time: actualTime ?? scheduledTime, ...diaryPayload })
-        }
+        const mirrored = diaryRecord
+          ? await updateRecord(diaryRecord.id, { ...diaryPayload, time: actualTime ?? scheduledTime })
+          : await addRecord({ date, time: actualTime ?? scheduledTime, ...diaryPayload })
+        if (!mirrored) window.alert('Medication intake was recorded but its Health Diary entry could not be saved. Please retry.')
       },
       todayDoses: dosesForDate(toLocalIso(new Date())),
       dosesForDate,

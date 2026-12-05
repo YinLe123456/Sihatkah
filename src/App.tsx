@@ -1,3 +1,4 @@
+import { isDemoMode } from './lib/supabase'
 import { useEffect, useState } from 'react'
 import { Route, Routes, useLocation } from 'react-router-dom'
 import BottomNav from './components/BottomNav'
@@ -140,6 +141,7 @@ function DashboardGate() {
 }
 
 function AppFrame() {
+  const { loadError, loading, retry } = useRecords()
   const location = useLocation()
   const { completed } = useOnboarding()
   const noNav = noNavRoutes.some(
@@ -155,6 +157,9 @@ function AppFrame() {
 
   return (
     <>
+      {isDemoMode() && <div role="status" className="bg-amber-100 p-2 text-center text-sm">Demo mode — records are stored on this device only, not synced to an online account.</div>}
+      {loading && <div role="status" className="p-2 text-center text-sm">Loading health records…</div>}
+      {loadError && <div role="alert" className="bg-red-100 p-2 text-center text-sm">{loadError} <button onClick={retry} className="underline">Retry</button></div>}
       <Routes>
         <Route path="/" element={<WelcomePage />} />
         <Route

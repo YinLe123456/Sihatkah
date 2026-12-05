@@ -17,7 +17,7 @@ const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 interface AddMedicationSheetProps {
   open: boolean
   onClose: () => void
-  onSave: (data: Omit<MedicationSchedule, 'id' | 'archived'>) => void
+  onSave: (data: Omit<MedicationSchedule, 'id' | 'archived'>) => Promise<boolean>
   editSchedule?: MedicationSchedule
 }
 
@@ -36,7 +36,7 @@ export default function AddMedicationSheet({
   const [days, setDays] = useState<string[]>(
     editSchedule?.days ?? ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
   )
-  const [startDate, setStartDate] = useState(editSchedule?.startDate ?? new Date().toISOString().slice(0, 10))
+  const [startDate, setStartDate] = useState(editSchedule?.startDate ?? new Date().toLocaleDateString('sv-SE'))
   const [endDate, setEndDate] = useState(editSchedule?.endDate ?? '')
   const [mealInstruction, setMealInstruction] = useState(
     editSchedule?.mealInstruction ?? 'No specific instructions',
@@ -58,12 +58,12 @@ export default function AddMedicationSheet({
     return next
   }
 
-  function handleSubmit(event: FormEvent) {
+  async function handleSubmit(event: FormEvent) {
     event.preventDefault()
     const next = validate()
     setErrors(next)
     if (Object.keys(next).length > 0) return
-    onSave({
+    const saved = await onSave({
       name: name.trim(),
       type,
       dosage: dosage.trim(),
@@ -78,7 +78,8 @@ export default function AddMedicationSheet({
       reminderTiming: reminders ? reminderTiming : 'Off',
       notes: notes.trim() || undefined,
     })
-    onClose()
+    if (saved) onClose()
+    else setErrors({ save: 'Medication could not be saved. Please retry.' })
   }
 
   return (
@@ -321,6 +322,7 @@ export default function AddMedicationSheet({
             Sihatkah never generates dosages or timings.
           </p>
 
+          {errors.save && <p role="alert" className="text-red-600">{errors.save}</p>}
           <Button type="submit" fullWidth>
             Save Medication
           </Button>

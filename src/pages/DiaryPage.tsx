@@ -312,7 +312,7 @@ export default function DiaryPage() {
     nutrition?: DiaryRecord['nutrition']
   }) {
     if (editingRecord) {
-      updateRecord(editingRecord.id, {
+      void updateRecord(editingRecord.id, {
         category: data.category as RecordCategory,
         title: data.title,
         value: data.value,
@@ -338,9 +338,10 @@ export default function DiaryPage() {
 
   function confirmDelete() {
     if (deletingRecord) {
-      deleteRecord(deletingRecord.id)
-      showToast('Record deleted. Your diary and dashboard summaries are updated.')
-      setDeletingRecord(undefined)
+      void deleteRecord(deletingRecord.id).then((ok) => {
+        if (ok) showToast('Record deleted. Your diary and dashboard summaries are updated.')
+        setDeletingRecord(undefined)
+      })
     }
   }
 

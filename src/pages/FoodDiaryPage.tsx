@@ -224,8 +224,10 @@ export default function FoodDiaryPage() {
 
   function confirmDelete() {
     if (deletingRecord) {
-      deleteRecord(deletingRecord.id)
-      setDeletingRecord(undefined)
+      void deleteRecord(deletingRecord.id).then((ok) => {
+        if (!ok) return // error surfaced by the records context; keep dialog open for retry
+        setDeletingRecord(undefined)
+      })
     }
   }
 
