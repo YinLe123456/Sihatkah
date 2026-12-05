@@ -1216,6 +1216,19 @@ export default function FoodScanPage() {
                         <li>Reasons for uncertainty: {analysis.uncertaintyReasons.join('; ')}</li>
                       )}
                       <li>Method: reference values × estimated weights, with preparation adjustments</li>
+                      {analysis.nutrientUncertainty && analysis.nutrientUncertainty.length > 0 && (
+                        <li>
+                          Uncertainty by nutrient:
+                          <ul className="mt-1 list-[circle] pl-4">
+                            {analysis.nutrientUncertainty.map((u) => (
+                              <li key={u.nutrient}>
+                                {u.nutrient}: {u.value == null ? 'unavailable' : u.value} — {u.uncertainty} uncertainty
+                                {u.reason && ` (${u.reason})`}
+                              </li>
+                            ))}
+                          </ul>
+                        </li>
+                      )}
                       <li>Per ingredient:
                         <ul className="mt-1 list-[circle] pl-4">
                           {analysis.itemBreakdown?.map((b) => (
@@ -1301,6 +1314,18 @@ export default function FoodScanPage() {
                 <p className="mt-2 text-xs font-bold text-ink-soft">{analysis.disclaimer}</p>
               </div>
             </section>
+
+            {/* Improve Accuracy: surfaces the clarification stage again so users
+                can confirm details that raise per-nutrient certainty */}
+            {(analysis.questionDetails?.length ?? 0) > 0 || (analysis.questions.length ?? 0) > 0 ? (
+              <button
+                type="button"
+                onClick={() => setStep('clarifications') }
+                className="min-h-12 w-full rounded-2xl border-2 border-ocean-600 text-sm font-extrabold text-ocean-600"
+              >
+                Improve Accuracy — confirm preparation, portions &amp; hidden ingredients
+              </button>
+            ) : null}
 
             {/* Personalised awareness */}
             <section aria-label="Food and your health" className="rounded-card bg-ocean-50 p-4">

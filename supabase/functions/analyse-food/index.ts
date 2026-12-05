@@ -1151,6 +1151,14 @@ Deno.serve(async (req) => {
     }
     const covered: (keyof IngredientNutrients)[] = []
 
+    const nutrientReliability: Partial<Record<keyof IngredientNutrients, { sources: number; qualitySum: number }>> = {}
+    // Per-nutrient reliability: which source supplied each nutrient and how
+    // trustworthy that source is for that nutrient (whole-dish references are
+    // strongest for their own dish; USDA generic rows are weaker for
+    // regional prepared dishes).
+    function sourceQualityFor(kind: string, prepared: boolean): number {
+      return kind === 'myfcd' ? (prepared ? 0.95 : 0.85) : prepared ? 0.7 : 0.55
+    }
     function addContribution(
       label: string,
       grams: number | null,
@@ -1161,12 +1169,16 @@ Deno.serve(async (req) => {
       if (grams !== null) {
         const adjusted = ref.per100g
         let matchedNutrients = 0
+        const srcQ = sourceQualityFor(ref.kind, ref.prepared)
         for (const k of Object.keys(adjusted) as (keyof IngredientNutrients)[]) {
           const v = adjusted[k]
           if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
             totals[k] += (v * grams) / 100
             if (!covered.includes(k)) covered.push(k)
             matchedNutrients++
+            const entry = nutrientReliability[k] ??= { sources: 0, qualitySum: 0 }
+            entry.sources++
+            entry.qualitySum += srcQ
           }
         }
         items.push({
@@ -1524,6 +1536,9 @@ Deno.serve(async (req) => {
     // cooking method both degrade certainty.
     const preparationCertainty = vision.cooking_method === 'unknown' ? 'unknown' : 'known'
     const portionCertainty = items.every((it) => it.grams !== null) ? 'estimated' : 'unknown'
+    const portionCertaintyAvg = items.length
+      ? items.reduce((acc, it) => acc + (it.grams === null ? 0.2 : it.portionConfidence), 0) / items.length
+      : 0
 
     return json({
       foodName: vision.food_name,
@@ -1539,6 +1554,35 @@ Deno.serve(async (req) => {
       questionDetails,
       preparationCertainty,
       portionCertainty,
+      /** Per-nutrient uncertainty: low only when every contributing ingredient
+       *  supplied the nutrient via a high-quality source AND portions were
+       *  confidently estimated. Photo recognition alone never implies low. */
+      nutrientUncertainty: (() => {
+        const keys = ['kcal', 'carbs', 'sugar', 'freeSugar', 'protein', 'fat', 'satfat', 'fibre', 'sodium'] as const
+        return keys.map((k) => {
+          const rel = nutrientReliability[k]
+          const present = covered.includes(k)
+          if (!present) {
+            // freeSugar is genuinely absent for natural-only meals — 'unknown'
+            // is a data state, not low confidence in other nutrients.
+            return { nutrient: k, value: null, uncertainty: 'unknown' as const, reason: 'No reference data supplied this nutrient' }
+          }
+          const avgQuality = rel ? rel.qualitySum / rel.sources : 0
+          const partial = k === 'sugar' && sugarPartial
+          const estimated = k === 'freeSugar' && freeSugarFromRecipe > 0
+          let level: 'low' | 'moderate' | 'high' | 'unknown'
+          if (partial || estimated || prepUnknown) level = 'high'
+          else if (avgQuality >= 0.85 && portionCertaintyAvg >= 0.7) level = 'low'
+          else if (avgQuality >= 0.55) level = 'moderate'
+          else level = 'high'
+          const reasonBits = []
+          if (partial) reasonBits.push('some ingredients had no sugar reference — partial sum')
+          if (estimated) reasonBits.push('derived from recognised sweetened ingredients')
+          if (avgQuality < 0.85) reasonBits.push('reference match quality moderate')
+          if (portionCertaintyAvg < 0.7) reasonBits.push('portion weights estimated from photo')
+          return { nutrient: k, value: Math.round((totals[k] ?? 0) * 10) / 10, uncertainty: level, reason: reasonBits.join('; ') || 'Well-supported by matched references' }
+        })
+      })(),
       uncertaintyReasons: [
         ...partialNotes.slice(0, 3),
         ...(vision.cooking_method === 'unknown' ? ['Cooking method not identified'] : []),

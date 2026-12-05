@@ -49,6 +49,13 @@ export interface FoodAnalysis {
   /** True when total sugar sums only from a subset of matched ingredients —
    *  displayed as "At least X g" rather than the complete total. */
   sugarAtLeast?: boolean
+  /** Independent uncertainty classification per nutrient. */
+  nutrientUncertainty?: Array<{
+    nutrient: string
+    value: number | null
+    uncertainty: 'low' | 'moderate' | 'high' | 'unknown'
+    reason: string
+  }>
   questions: string[]
   /** Structured clarification metadata (affected ingredient, reason,
    *  options, what the answer changes). */
@@ -147,6 +154,16 @@ export function validateFoodAnalysis(value: unknown): FoodAnalysis {
     nutritionPerServing: normalizeNutrition(value.nutritionPerServing),
     perServing: isObject(value.perServing) ? normalizeNutrition(value.perServing) : undefined,
     sugarAtLeast: value.sugarAtLeast === true,
+    nutrientUncertainty: Array.isArray(value.nutrientUncertainty)
+      ? value.nutrientUncertainty.filter(u => isObject(u) && typeof u.nutrient === 'string').map(u => ({
+          nutrient: u.nutrient,
+          value: numberOrNull(u.value),
+          uncertainty: ['low', 'moderate', 'high', 'unknown'].includes(String(u.uncertainty))
+            ? (u.uncertainty as 'low' | 'moderate' | 'high' | 'unknown')
+            : 'unknown',
+          reason: textOr(u.reason, ''),
+        }))
+      : [],
     questions: textList(value.questions),
     questionDetails: Array.isArray(value.questionDetails) ? value.questionDetails.filter(q => isObject(q) && typeof q.question === 'string' && q.question.trim()).map(q => ({
       question: q.question,
